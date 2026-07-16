@@ -33,7 +33,11 @@ public class AccountController : Controller
     public IActionResult Login(string? returnUrl)
     {
         if (HttpContext.Session.GetLoginUser() != null)
+        {
+            if (!string.IsNullOrEmpty(returnUrl) && Url.IsLocalUrl(returnUrl))
+                return Redirect(returnUrl);
             return RedirectToAction("Index", "Home");
+        }
 
         ViewBag.ReturnUrl = returnUrl;
         return View();
