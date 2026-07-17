@@ -1,6 +1,7 @@
 using System.Text;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using PanelFlow.Core.Interfaces;
 using PanelFlow.Core.Services;
@@ -59,7 +60,10 @@ builder.Services.AddSession(options =>
     options.Cookie.HttpOnly = true;
     options.Cookie.IsEssential = true;
     options.Cookie.Name = ".PanelFlow.Session";
-    options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+    // 生产经 frp HTTPS 终止后回源 HTTP，必须 Always；开发环境允许本机 http
+    options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
+        ? CookieSecurePolicy.SameAsRequest
+        : CookieSecurePolicy.Always;
 });
 
 // ===== MVC =====
@@ -77,12 +81,15 @@ if (!app.Environment.IsDevelopment())
     app.UseExceptionHandler("/Home/Error");
 }
 
-// frp 反向代理转发头：让 ASP.NET 识别原始请求的 HTTPS 协议和客户端 IP
-app.UseForwardedHeaders(new ForwardedHeadersOptions
+// frp 反向代理转发头：让 ASP.NET 识别原始请求的 HTTPS 协议和客户端 IP。
+// 回源来自局域网 IP（非 127.0.0.1）时，必须清空默认 Known*，否则转发头会被丢弃。
+var forwardedHeadersOptions = new ForwardedHeadersOptions
 {
-    ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor
-                     | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto
-});
+    ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
+};
+forwardedHeadersOptions.KnownIPNetworks.Clear();
+forwardedHeadersOptions.KnownProxies.Clear();
+app.UseForwardedHeaders(forwardedHeadersOptions);
 
 app.UseStaticFiles();
 app.UseRouting();
