@@ -136,10 +136,10 @@
 
 @section Scripts {
     <partial name="_ValidationScriptsPartial" />
-    <script src="~/js/quotation-edit.js" asp-append-version="true"></script>
     <script>
         window.quotationEditConfig = {
             searchCustomersUrl: "@Url.Action("SearchCustomers", "Quotation")"
         };
     </script>
+    <script src="~/js/quotation-edit.js" asp-append-version="true"></script>
 }

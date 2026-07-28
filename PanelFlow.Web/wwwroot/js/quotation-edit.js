@@ -1,5 +1,4 @@
 ﻿(() => {
-    const config = window.quotationEditConfig || {};
     const keywordInput = document.getElementById("customerKeyword");
     const searchBtn = document.getElementById("customerSearchBtn");
     const hint = document.getElementById("customerSearchHint");
@@ -38,9 +37,15 @@
             return;
         }
 
+        const searchUrl = (window.quotationEditConfig || {}).searchCustomersUrl;
+        if (!searchUrl) {
+            setHint("搜索地址未配置", true);
+            return;
+        }
+
         setHint("搜索中...");
         try {
-            const url = `${config.searchCustomersUrl}?keyword=${encodeURIComponent(keyword)}`;
+            const url = `${searchUrl}?keyword=${encodeURIComponent(keyword)}`;
             const response = await fetch(url, { method: "GET" });
             if (!response.ok) {
                 setHint("搜索失败，请稍后重试", true);
