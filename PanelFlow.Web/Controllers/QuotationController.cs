@@ -912,17 +912,21 @@ public class QuotationController : Controller
             {
                 var code = (item.Code ?? string.Empty).Trim();
                 if (string.IsNullOrWhiteSpace(code)) continue;
+                // BJB 历史列多为 NOT NULL 的 char；未填时写空格，避免 UPDATE 写入 NULL 失败
+                var spec = string.IsNullOrWhiteSpace(item.Spec) ? " " : item.Spec.Trim();
+                var unit = string.IsNullOrWhiteSpace(item.Unit) ? " " : item.Unit.Trim();
+                var vendor = string.IsNullOrWhiteSpace(item.Vendor) ? " " : item.Vendor.Trim();
                 var dj = item.Price * (1 + (item.FloatRate) / 100m);
                 await _db.Database.ExecuteSqlInterpolatedAsync($@"
 UPDATE BJB SET
-    x_ggxh      = {item.Spec},
-    x_dw        = {item.Unit},
+    x_ggxh      = {spec},
+    x_dw        = {unit},
     x_bj_dj     = {item.Price},
     x_bjb_dj    = {item.Price},
     x_bjb_bj    = {item.Price},
     x_sl        = {item.Qty},
     x_fdds      = {item.FloatRate},
-    x_sccj      = {item.Vendor},
+    x_sccj      = {vendor},
     x_dj        = {dj}
 WHERE fabh = {quotationNo}
   AND LTRIM(RTRIM(x_bm)) = {code}");
