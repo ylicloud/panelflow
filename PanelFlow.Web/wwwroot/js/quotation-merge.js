@@ -627,6 +627,73 @@
         }
     });
 
+    /** 从 Content-Disposition 解析建议文件名。 */
+    const resolveSuggestedFileName = (disposition) => {
+        let fileName = `合并元件表_${new Date().toISOString().slice(0, 10)}.xlsx`;
+        const utf8Match = (disposition || "").match(/filename\*=UTF-8''([^;\s]+)/i);
+        if (utf8Match) {
+            fileName = decodeURIComponent(utf8Match[1]);
+        } else {
+            const plainMatch = (disposition || "").match(/filename="([^"]+)"/i)
+                || (disposition || "").match(/filename=([^;\s]+)/i);
+            if (plainMatch) {
+                fileName = plainMatch[1];
+            }
+        }
+        if (!/\.xlsx$/i.test(fileName)) {
+            fileName = `${fileName}.xlsx`;
+        }
+        return fileName;
+    };
+
+    /** 默认建议文件名（另存为对话框弹出时使用）。 */
+    const defaultSuggestedFileName = () =>
+        `合并元件表_${new Date().toISOString().slice(0, 10)}.xlsx`;
+
+    /** 触发浏览器下载（可先改文件名）。@returns {"fallback"|"cancelled"} */
+    const fallbackDownload = (blob, suggestedName) => {
+        let name = window.prompt("请输入导出文件名：", suggestedName);
+        if (name === null) {
+            return "cancelled";
+        }
+        name = name.trim() || suggestedName;
+        if (!/\.xlsx$/i.test(name)) {
+            name = `${name}.xlsx`;
+        }
+        const downloadUrl = window.URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = downloadUrl;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.URL.revokeObjectURL(downloadUrl);
+        return "fallback";
+    };
+
+    /** 先选路径再写入；不支持 API 时返回 null。取消返回 "cancelled"。 */
+    const pickSaveHandle = async (suggestedName) => {
+        if (typeof window.showSaveFilePicker !== "function") {
+            return null;
+        }
+        try {
+            return await window.showSaveFilePicker({
+                suggestedName,
+                types: [{
+                    description: "Excel 工作簿",
+                    accept: {
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"]
+                    }
+                }]
+            });
+        } catch (err) {
+            if (err && err.name === "AbortError") {
+                return "cancelled";
+            }
+            return null;
+        }
+    };
+
     exportExcelBtn.addEventListener("click", async () => {
         const rows = getRowsForExport();
         if (rows.length === 0) {
@@ -638,6 +705,14 @@
         suppressLeaveCheck = true;
 
         try {
+            // 先弹出另存为（保留用户手势），再请求生成文件并写入
+            const suggestedName = defaultSuggestedFileName();
+            const handleOrStatus = await pickSaveHandle(suggestedName);
+            if (handleOrStatus === "cancelled") {
+                setMessage("已取消导出。", false);
+                return;
+            }
+
             setMessage("正在生成 Excel 文件...", false);
             const antiForgeryToken = getToken();
             const response = await fetch(exportUrl, {
@@ -654,29 +729,24 @@
             }
 
             const blob = await response.blob();
-            const disposition = response.headers.get("Content-Disposition") || "";
-            let fileName = `合并元件表_${new Date().toISOString().slice(0, 10)}.xlsx`;
-            // 优先匹配 filename*=UTF-8''xxx
-            const utf8Match = disposition.match(/filename\*=UTF-8''([^;\s]+)/i);
-            if (utf8Match) {
-                fileName = decodeURIComponent(utf8Match[1]);
-            } else {
-                // 回退匹配 filename="xxx" 或 filename=xxx
-                const plainMatch = disposition.match(/filename="([^"]+)"/i) || disposition.match(/filename=([^;\s]+)/i);
-                if (plainMatch) {
-                    fileName = plainMatch[1];
-                }
+            const serverName = resolveSuggestedFileName(response.headers.get("Content-Disposition"));
+
+            if (handleOrStatus) {
+                const writable = await handleOrStatus.createWritable();
+                await writable.write(blob);
+                await writable.close();
+                hasExported = true;
+                setMessage("Excel 已保存。", false);
+                return;
             }
-            const downloadUrl = window.URL.createObjectURL(blob);
-            const a = document.createElement("a");
-            a.href = downloadUrl;
-            a.download = fileName;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            window.URL.revokeObjectURL(downloadUrl);
+
+            const result = fallbackDownload(blob, serverName || suggestedName);
+            if (result === "cancelled") {
+                setMessage("已取消导出。", false);
+                return;
+            }
             hasExported = true;
-            setMessage("Excel 已生成，请在浏览器下载中选择保存位置。", false);
+            setMessage("Excel 已生成，请到浏览器下载目录查看。", false);
         } catch (error) {
             const message = error instanceof Error ? error.message : "导出失败";
             setMessage(message, true);
