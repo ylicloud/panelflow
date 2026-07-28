@@ -1,0 +1,72 @@
+@model PanelFlow.Web.Models.Assembly.CabinetListViewModel
+@{
+    ViewData["Title"] = $"控制柜列表 - {Model.Fabh}";
+}
+
+<div class="d-flex align-items-center mb-3">
+    <h5 class="fw-bold mb-0"><i class="bi bi-box-seam me-2"></i>控制柜列表</h5>
+    <span class="ms-3 text-muted small">报价单：@Model.Fabh</span>
+    <a class="ms-auto btn btn-sm btn-outline-success"
+       asp-action="LabelsExcel" asp-route-fabh="@Model.Fabh">
+        <i class="bi bi-file-earmark-excel me-1"></i>导出二维码 Excel
+    </a>
+</div>
+
+@if (Model.Cabinets.Count == 0)
+{
+    <div class="oa-card text-center text-muted py-4">
+        此报价单下暂无柜级节点，或结构尚未生成。请先在"报价单结构维护"中确认。
+    </div>
+}
+else
+{
+    <div class="row g-2">
+        @foreach (var row in Model.Cabinets)
+        {
+            var cab = row.Cabinet;
+            var assemblerText = string.IsNullOrWhiteSpace(row.AssignedAssembler) ? "未分配" : row.AssignedAssembler;
+            var inspectorText = string.IsNullOrWhiteSpace(row.AssignedInspector) ? "未分配" : row.AssignedInspector;
+            <div class="col-md-6 col-12">
+                <div class="oa-card h-100">
+                    <div class="d-flex align-items-start">
+                        <div class="me-3 fs-2 text-primary"><i class="bi bi-hdd-stack"></i></div>
+                        <div class="flex-grow-1">
+                            <div class="d-flex align-items-center">
+                                <div class="fw-semibold">@cab.CabinetName</div>
+                                <span class="badge bg-light text-dark border ms-2">@cab.CabinetCode</span>
+                                <span class="badge bg-info-subtle text-info-emphasis border ms-2">@row.StageText</span>
+                            </div>
+                            <div class="small text-muted mt-1">
+                                元件 @cab.ComponentRowCount 项 / 合计 @cab.ComponentTotalQty.ToString("0.##")
+                            </div>
+                            <div class="small mt-1">
+                                装配员：<span class="fw-semibold">@assemblerText</span>
+                                <span class="mx-2 text-muted">·</span>
+                                质检员：<span class="fw-semibold">@inspectorText</span>
+                                <span class="mx-2 text-muted">·</span>
+                                采购员：<span class="fw-semibold">@row.PurchaserCount</span> 位
+                            </div>
+                        </div>
+                    </div>
+                    <div class="d-flex gap-2 mt-2">
+                        <a class="btn btn-sm btn-outline-primary"
+                           asp-action="Cabinet"
+                           asp-route-fabh="@Model.Fabh"
+                           asp-route-cabinetCode="@cab.CabinetCode">
+                            <i class="bi bi-list-ul me-1"></i>元件清单
+                        </a>
+                        @if (Model.CanEditAssign)
+                        {
+                            <a class="btn btn-sm btn-outline-success"
+                               asp-action="Assign"
+                               asp-route-fabh="@Model.Fabh"
+                               asp-route-unitCode="@cab.CabinetCode">
+                                <i class="bi bi-diagram-3 me-1"></i>编辑分配
+                            </a>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+}

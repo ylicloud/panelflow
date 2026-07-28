@@ -173,8 +173,6 @@ public class PermissionService : IPermissionService
                 [
                     new() { Title = "装配任务", Icon = "bi-list-check", Url = "/Assembly/Index",
                         AllowedRoles = [.. assemblyRoles] },
-                    new() { Title = "装配进度", Icon = "bi-bar-chart-steps", Url = "/Assembly/Progress",
-                        AllowedRoles = [.. assemblyRoles] },
                 ]
             },
             new MenuItemModel

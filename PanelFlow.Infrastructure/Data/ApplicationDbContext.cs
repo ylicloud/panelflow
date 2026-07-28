@@ -29,6 +29,11 @@ public class ApplicationDbContext : DbContext
     public DbSet<BjhzbCategoryItem> BjhzbCategoryItems { get; set; }
     public DbSet<BjdBzbItem> BjdBzbItems { get; set; }
     public DbSet<BjdWybItem> BjdWybItems { get; set; }
+    public DbSet<CabinetQrLink> CabinetQrLinks { get; set; }
+    public DbSet<CabinetStatus> CabinetStatuses { get; set; }
+    public DbSet<CabinetPurchaseAssign> CabinetPurchaseAssigns { get; set; }
+    public DbSet<CabinetStatusLog> CabinetStatusLogs { get; set; }
+    public DbSet<CabinetAssemblyPhoto> CabinetAssemblyPhotos { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -401,6 +406,106 @@ public class ApplicationDbContext : DbContext
             entity.Property(e => e.XH).HasColumnName("XH");
             entity.Property(e => e.MC).HasColumnName("MC").HasColumnType("char(50)");
             entity.Property(e => e.DJ).HasColumnName("DJ").HasColumnType("decimal(18,2)");
+        });
+
+        modelBuilder.Entity<CabinetQrLink>(entity =>
+        {
+            entity.ToTable("CABINET_QR_LINK");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("Id").ValueGeneratedOnAdd();
+            entity.Property(e => e.Token).HasColumnName("Token").HasColumnType("varchar(16)").IsRequired();
+            entity.Property(e => e.Fabh).HasColumnName("Fabh").HasColumnType("nvarchar(20)").IsRequired();
+            entity.Property(e => e.UnitCode).HasColumnName("UnitCode").HasColumnType("nvarchar(20)").IsRequired();
+            entity.Property(e => e.IsActive).HasColumnName("IsActive");
+            entity.Property(e => e.CreatedAt).HasColumnName("CreatedAt").HasColumnType("datetime");
+            entity.Property(e => e.CreatedBy).HasColumnName("CreatedBy").HasColumnType("nvarchar(50)");
+            entity.HasIndex(e => e.Token).IsUnique();
+            entity.HasIndex(e => new { e.Fabh, e.UnitCode }).IsUnique();
+        });
+
+        modelBuilder.Entity<CabinetStatus>(entity =>
+        {
+            entity.ToTable("CABINET_STATUS");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("Id").ValueGeneratedOnAdd();
+            entity.Property(e => e.Fabh).HasColumnName("Fabh").HasColumnType("nvarchar(20)").IsRequired();
+            entity.Property(e => e.UnitCode).HasColumnName("UnitCode").HasColumnType("nvarchar(20)").IsRequired();
+            entity.Property(e => e.AssignedAssembler).HasColumnName("AssignedAssembler").HasColumnType("nvarchar(50)");
+            entity.Property(e => e.AssignedInspector).HasColumnName("AssignedInspector").HasColumnType("nvarchar(50)");
+            entity.Property(e => e.PurchaseOrdered).HasColumnName("PurchaseOrdered");
+            entity.Property(e => e.PurchaseOrderedAt).HasColumnName("PurchaseOrderedAt").HasColumnType("datetime");
+            entity.Property(e => e.PurchaseOrderedBy).HasColumnName("PurchaseOrderedBy").HasColumnType("nvarchar(50)");
+            entity.Property(e => e.ArrivalChecked).HasColumnName("ArrivalChecked");
+            entity.Property(e => e.ArrivalCheckedAt).HasColumnName("ArrivalCheckedAt").HasColumnType("datetime");
+            entity.Property(e => e.ArrivalCheckedBy).HasColumnName("ArrivalCheckedBy").HasColumnType("nvarchar(50)");
+            entity.Property(e => e.AssemblyProgress).HasColumnName("AssemblyProgress");
+            entity.Property(e => e.AssemblyNote).HasColumnName("AssemblyNote").HasColumnType("nvarchar(500)");
+            entity.Property(e => e.AssemblyDone).HasColumnName("AssemblyDone");
+            entity.Property(e => e.AssemblyDoneAt).HasColumnName("AssemblyDoneAt").HasColumnType("datetime");
+            entity.Property(e => e.AssemblyDoneBy).HasColumnName("AssemblyDoneBy").HasColumnType("nvarchar(50)");
+            entity.Property(e => e.QcNote).HasColumnName("QcNote").HasColumnType("nvarchar(500)");
+            entity.Property(e => e.QcDone).HasColumnName("QcDone");
+            entity.Property(e => e.QcDoneAt).HasColumnName("QcDoneAt").HasColumnType("datetime");
+            entity.Property(e => e.QcDoneBy).HasColumnName("QcDoneBy").HasColumnType("nvarchar(50)");
+            entity.Property(e => e.ShipDone).HasColumnName("ShipDone");
+            entity.Property(e => e.ShipDoneAt).HasColumnName("ShipDoneAt").HasColumnType("datetime");
+            entity.Property(e => e.ShipDoneBy).HasColumnName("ShipDoneBy").HasColumnType("nvarchar(50)");
+            entity.Property(e => e.CreatedAt).HasColumnName("CreatedAt").HasColumnType("datetime");
+            entity.HasIndex(e => new { e.Fabh, e.UnitCode }).IsUnique();
+        });
+
+        modelBuilder.Entity<CabinetPurchaseAssign>(entity =>
+        {
+            entity.ToTable("CABINET_PURCHASE_ASSIGN");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("Id").ValueGeneratedOnAdd();
+            entity.Property(e => e.Fabh).HasColumnName("Fabh").HasColumnType("nvarchar(20)").IsRequired();
+            entity.Property(e => e.UnitCode).HasColumnName("UnitCode").HasColumnType("nvarchar(20)").IsRequired();
+            entity.Property(e => e.ItemCode).HasColumnName("ItemCode").HasColumnType("nvarchar(100)").IsRequired();
+            entity.Property(e => e.ItemName).HasColumnName("ItemName").HasColumnType("nvarchar(100)");
+            entity.Property(e => e.ItemSpec).HasColumnName("ItemSpec").HasColumnType("nvarchar(100)");
+            entity.Property(e => e.ItemWzdh).HasColumnName("ItemWzdh").HasColumnType("nvarchar(100)");
+            entity.Property(e => e.Quantity).HasColumnName("Quantity").HasColumnType("decimal(18,4)");
+            entity.Property(e => e.PurchaserName).HasColumnName("PurchaserName").HasColumnType("nvarchar(50)");
+            entity.Property(e => e.AssignedAt).HasColumnName("AssignedAt").HasColumnType("datetime");
+            entity.Property(e => e.AssignedBy).HasColumnName("AssignedBy").HasColumnType("nvarchar(50)");
+            entity.HasIndex(e => new { e.Fabh, e.UnitCode });
+            entity.HasIndex(e => e.PurchaserName);
+        });
+
+        modelBuilder.Entity<CabinetStatusLog>(entity =>
+        {
+            entity.ToTable("CABINET_STATUS_LOG");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("Id").ValueGeneratedOnAdd();
+            entity.Property(e => e.Fabh).HasColumnName("Fabh").HasColumnType("nvarchar(20)").IsRequired();
+            entity.Property(e => e.UnitCode).HasColumnName("UnitCode").HasColumnType("nvarchar(20)").IsRequired();
+            entity.Property(e => e.FieldName).HasColumnName("FieldName").HasColumnType("nvarchar(50)").IsRequired();
+            entity.Property(e => e.OldValue).HasColumnName("OldValue").HasColumnType("nvarchar(200)");
+            entity.Property(e => e.NewValue).HasColumnName("NewValue").HasColumnType("nvarchar(200)");
+            entity.Property(e => e.Action).HasColumnName("Action").HasColumnType("nvarchar(10)").IsRequired();
+            entity.Property(e => e.ChangedBy).HasColumnName("ChangedBy").HasColumnType("nvarchar(50)");
+            entity.Property(e => e.ChangedByRole).HasColumnName("ChangedByRole");
+            entity.Property(e => e.ChangedAt).HasColumnName("ChangedAt").HasColumnType("datetime");
+            entity.Property(e => e.Note).HasColumnName("Note").HasColumnType("nvarchar(500)");
+            entity.HasIndex(e => new { e.Fabh, e.UnitCode, e.ChangedAt });
+        });
+
+        modelBuilder.Entity<CabinetAssemblyPhoto>(entity =>
+        {
+            entity.ToTable("CABINET_ASSEMBLY_PHOTO");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("Id").ValueGeneratedOnAdd();
+            entity.Property(e => e.Fabh).HasColumnName("Fabh").HasColumnType("nvarchar(20)").IsRequired();
+            entity.Property(e => e.UnitCode).HasColumnName("UnitCode").HasColumnType("nvarchar(20)").IsRequired();
+            entity.Property(e => e.FilePath).HasColumnName("FilePath").HasColumnType("nvarchar(500)").IsRequired();
+            entity.Property(e => e.OriginalFileName).HasColumnName("OriginalFileName").HasColumnType("nvarchar(200)");
+            entity.Property(e => e.FileSize).HasColumnName("FileSize");
+            entity.Property(e => e.ContentType).HasColumnName("ContentType").HasColumnType("nvarchar(50)");
+            entity.Property(e => e.DisplayOrder).HasColumnName("DisplayOrder");
+            entity.Property(e => e.UploadedAt).HasColumnName("UploadedAt").HasColumnType("datetime");
+            entity.Property(e => e.UploadedBy).HasColumnName("UploadedBy").HasColumnType("nvarchar(50)");
+            entity.HasIndex(e => new { e.Fabh, e.UnitCode });
         });
     }
 }

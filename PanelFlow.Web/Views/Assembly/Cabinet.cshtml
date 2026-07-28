@@ -1,0 +1,584 @@
+@using PanelFlow.Core.Models
+@using PanelFlow.Core.Services
+@model PanelFlow.Web.Models.Assembly.CabinetScanViewModel
+@{
+    var d = Model.Detail;
+    var s = Model.Status;
+    ViewData["Title"] = $"{d.CabinetName} - 装配";
+    string Fmt(DateTime? t) => t.HasValue ? t.Value.ToString("yyyy-MM-dd HH:mm") : "—";
+}
+
+<style>
+    .life-line { display: flex; align-items: center; gap: .5rem; padding: .25rem 0; }
+    .life-line .bi { font-size: 1.1rem; }
+    .life-done { color: #198754; }
+    .life-todo { color: #adb5bd; }
+    .progress-track { height: 8px; }
+    .stage-badge-lg { font-size: .9rem; padding: .35rem .6rem; }
+    .op-card { border-left: 4px solid #0d6efd; }
+    .revoke-btn { padding: 0 .35rem; font-size: .75rem; line-height: 1; }
+    .photo-thumb { position: relative; width: 88px; height: 88px; border-radius: 6px; overflow: hidden; border: 1px solid #dee2e6; }
+    .photo-thumb img { width: 100%; height: 100%; object-fit: cover; }
+    .photo-thumb .del-x { position: absolute; top: 2px; right: 2px; background: rgba(0,0,0,.55); color: #fff; border-radius: 50%; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; font-size: .75rem; cursor: pointer; border: 0; }
+    .js-pick-row { cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; }
+    .js-pick-row.is-picked { background-color: #d1e7dd !important; text-decoration: line-through; color: #6c757d; }
+    .js-pick-row.is-picked td { background-color: #d1e7dd !important; }
+</style>
+
+@if (TempData["Ok"] is string okMsg)
+{
+    <div class="alert alert-success py-2">@okMsg</div>
+}
+@if (TempData["Err"] is string errMsg)
+{
+    <div class="alert alert-danger py-2">@errMsg</div>
+}
+
+@* ========== 顶部头 ========== *@
+<div class="mb-3">
+    <div class="d-flex align-items-center flex-wrap gap-2">
+        <h5 class="fw-bold mb-0 me-2">
+            <i class="bi bi-hdd-stack me-1 text-primary"></i>@d.CabinetName
+        </h5>
+        <span class="badge bg-light text-dark border">编码 @d.CabinetCode</span>
+        <span class="badge bg-info-subtle text-info-emphasis border stage-badge-lg">@s.StageText</span>
+        <div class="ms-auto d-flex gap-2">
+            @if (Model.IsAdmin || Model.CurrentRoleName == RoleNames.ProductionManager)
+            {
+                <a class="btn btn-sm btn-outline-success"
+                   asp-action="Assign"
+                   asp-route-fabh="@d.Fabh"
+                   asp-route-unitCode="@d.CabinetCode">
+                    <i class="bi bi-diagram-3 me-1"></i>编辑分配
+                </a>
+            }
+            @if (Model.IsAdmin)
+            {
+                <a class="btn btn-sm btn-outline-info"
+                   asp-action="StatusLog"
+                   asp-route-fabh="@d.Fabh"
+                   asp-route-unitCode="@d.CabinetCode">
+                    <i class="bi bi-clock-history me-1"></i>流转历史
+                </a>
+            }
+            <a class="btn btn-sm btn-outline-secondary"
+               asp-action="Cabinets" asp-route-fabh="@d.Fabh">
+                <i class="bi bi-list-ul me-1"></i>其他柜
+            </a>
+        </div>
+    </div>
+    <div class="small text-muted mt-1">
+        报价单：@d.Fabh @(string.IsNullOrWhiteSpace(d.QuotationName) ? "" : $" · {d.QuotationName}")
+    </div>
+</div>
+
+@* ========== 分配人员 ========== *@
+<div class="oa-card mb-3">
+    <div class="row g-2 small">
+        <div class="col-md-4">
+            <span class="text-muted">装配员：</span>
+            <span class="fw-semibold">@(string.IsNullOrWhiteSpace(s.AssignedAssembler) ? "未分配" : s.AssignedAssembler)</span>
+        </div>
+        <div class="col-md-4">
+            <span class="text-muted">质检员：</span>
+            <span class="fw-semibold">@(string.IsNullOrWhiteSpace(s.AssignedInspector) ? "未分配" : s.AssignedInspector)</span>
+        </div>
+        <div class="col-md-4">
+            <span class="text-muted">采购员：</span>
+            @if (Model.PurchaserSummary.Count == 0)
+            {
+                <span class="fw-semibold">未分配</span>
+            }
+            else
+            {
+                @foreach (var p in Model.PurchaserSummary)
+                {
+                    <span class="badge bg-light text-dark border me-1">@p.PurchaserName × @p.ItemCount</span>
+                }
+            }
+        </div>
+    </div>
+</div>
+
+@* ========== 生命周期 ========== *@
+<div class="oa-card mb-3">
+    <div class="fw-semibold mb-2"><i class="bi bi-hourglass-split me-1"></i>柜生命周期</div>
+    <div class="row g-2">
+        <div class="col-md-6">
+            <div class="life-line">
+                <i class="bi @(s.ArrivalChecked ? "bi-check-circle-fill life-done" : "bi-circle life-todo")"></i>
+                <span class="text-muted small">出生（到货检验合格）</span>
+                <span class="ms-auto small">@Fmt(s.ArrivalCheckedAt)</span>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="life-line">
+                <i class="bi @(s.AssemblyDone ? "bi-check-circle-fill life-done" : "bi-circle life-todo")"></i>
+                <span class="text-muted small">装配完成</span>
+                <span class="ms-auto small">@Fmt(s.AssemblyDoneAt)</span>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="life-line">
+                <i class="bi @(s.QcDone ? "bi-check-circle-fill life-done" : "bi-circle life-todo")"></i>
+                <span class="text-muted small">质检完成</span>
+                <span class="ms-auto small">@Fmt(s.QcDoneAt)</span>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="life-line">
+                <i class="bi @(s.ShipDone ? "bi-check-circle-fill life-done" : "bi-circle life-todo")"></i>
+                <span class="text-muted small">发货完成</span>
+                <span class="ms-auto small">@Fmt(s.ShipDoneAt)</span>
+            </div>
+        </div>
+    </div>
+</div>
+
+@* ========== 进度条 ========== *@
+<div class="oa-card mb-3">
+    <div class="d-flex align-items-center mb-2">
+        <div class="fw-semibold"><i class="bi bi-signpost-split me-1"></i>进度</div>
+        <div class="ms-auto small text-muted">当前阶段：<span class="fw-semibold">@s.StageText</span></div>
+    </div>
+    <ul class="list-unstyled small mb-0">
+        <li class="life-line">
+            <i class="bi @(s.PurchaseOrdered ? "bi-check-circle-fill life-done" : "bi-circle life-todo")"></i>
+            <span>已下单采购</span>
+            @if (s.PurchaseOrdered)
+            {
+                <span class="text-muted ms-2">
+                    @(string.IsNullOrWhiteSpace(s.PurchaseOrderedBy) ? "" : s.PurchaseOrderedBy)
+                    @Fmt(s.PurchaseOrderedAt)
+                </span>
+            }
+        </li>
+        <li class="life-line">
+            <i class="bi @(s.ArrivalChecked ? "bi-check-circle-fill life-done" : "bi-circle life-todo")"></i>
+            <span>到货检验完成</span>
+            @if (s.ArrivalChecked)
+            {
+                <span class="text-muted ms-2">
+                    @(string.IsNullOrWhiteSpace(s.ArrivalCheckedBy) ? "" : s.ArrivalCheckedBy)
+                    @Fmt(s.ArrivalCheckedAt)
+                </span>
+            }
+        </li>
+        <li class="life-line d-block">
+            <div class="d-flex align-items-center">
+                <i class="bi @(s.AssemblyDone ? "bi-check-circle-fill life-done" : (s.AssemblyProgress > 0 ? "bi-hourglass-split text-primary" : "bi-circle life-todo"))"></i>
+                <span class="ms-2">装配 @s.AssemblyProgress%</span>
+                @if (s.AssemblyDone)
+                {
+                    <span class="text-muted ms-2 small">
+                        @(string.IsNullOrWhiteSpace(s.AssemblyDoneBy) ? "" : s.AssemblyDoneBy)
+                        @Fmt(s.AssemblyDoneAt)
+                    </span>
+                }
+            </div>
+            <div class="progress progress-track mt-1">
+                <div class="progress-bar @(s.AssemblyDone ? "bg-success" : "bg-primary")" style="width:@s.AssemblyProgress%"></div>
+            </div>
+        </li>
+        <li class="life-line">
+            <i class="bi @(s.QcDone ? "bi-check-circle-fill life-done" : "bi-circle life-todo")"></i>
+            <span>质检完成</span>
+            @if (s.QcDone)
+            {
+                <span class="text-muted ms-2">
+                    @(string.IsNullOrWhiteSpace(s.QcDoneBy) ? "" : s.QcDoneBy)
+                    @Fmt(s.QcDoneAt)
+                </span>
+            }
+        </li>
+        <li class="life-line">
+            <i class="bi @(s.ShipDone ? "bi-check-circle-fill life-done" : "bi-circle life-todo")"></i>
+            <span>发货完成</span>
+            @if (s.ShipDone)
+            {
+                <span class="text-muted ms-2">
+                    @(string.IsNullOrWhiteSpace(s.ShipDoneBy) ? "" : s.ShipDoneBy)
+                    @Fmt(s.ShipDoneAt)
+                </span>
+            }
+        </li>
+    </ul>
+</div>
+
+@* ========== 采购员操作区 ========== *@
+@if (Model.CanEditPurchase)
+{
+    <div class="oa-card op-card mb-3">
+        <div class="fw-semibold mb-2"><i class="bi bi-cart-check me-1"></i>采购员操作</div>
+        @if (!s.PurchaseOrdered)
+        {
+            <form method="post" asp-action="StatusPurchase" class="d-flex align-items-center">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="fabh" value="@d.Fabh" />
+                <input type="hidden" name="unitCode" value="@d.CabinetCode" />
+                <input type="hidden" name="value" value="true" />
+                <button type="submit" class="btn btn-primary btn-sm">
+                    <i class="bi bi-check2 me-1"></i>标记已下单采购
+                </button>
+            </form>
+        }
+        else
+        {
+            <div class="d-flex align-items-center small text-success">
+                <i class="bi bi-check-circle-fill me-1"></i>已下单采购
+                <form method="post" asp-action="StatusPurchase" class="ms-2">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="fabh" value="@d.Fabh" />
+                    <input type="hidden" name="unitCode" value="@d.CabinetCode" />
+                    <input type="hidden" name="value" value="false" />
+                    <button type="submit" class="btn btn-outline-secondary revoke-btn"
+                            onclick="return confirm('确定撤销下单采购？');">撤销</button>
+                </form>
+            </div>
+        }
+
+        @if (Model.MyPurchaseItems.Count > 0)
+        {
+            <div class="mt-3">
+                <div class="small text-muted mb-1">我负责的元件（@Model.MyPurchaseItems.Count 项）：</div>
+                <ul class="small mb-0 ps-3">
+                    @foreach (var it in Model.MyPurchaseItems)
+                    {
+                        <li>@it.ItemName @(string.IsNullOrWhiteSpace(it.ItemSpec) ? "" : it.ItemSpec) × @it.Quantity.ToString("0.##")</li>
+                    }
+                </ul>
+            </div>
+        }
+    </div>
+}
+
+@* ========== 仓库员操作区 ========== *@
+@if (Model.CanEditArrival)
+{
+    <div class="oa-card op-card mb-3">
+        <div class="fw-semibold mb-2"><i class="bi bi-box-arrow-in-down me-1"></i>仓库员操作</div>
+        @if (!s.PurchaseOrdered)
+        {
+            <div class="alert alert-warning py-2 small mb-0">尚未下单采购，暂不能到货检验</div>
+        }
+        else if (!s.ArrivalChecked)
+        {
+            <form method="post" asp-action="StatusArrivalCheck" class="d-flex align-items-center">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="fabh" value="@d.Fabh" />
+                <input type="hidden" name="unitCode" value="@d.CabinetCode" />
+                <input type="hidden" name="value" value="true" />
+                <button type="submit" class="btn btn-primary btn-sm">
+                    <i class="bi bi-check2 me-1"></i>标记到货检验合格
+                </button>
+            </form>
+        }
+        else
+        {
+            <div class="d-flex align-items-center small text-success">
+                <i class="bi bi-check-circle-fill me-1"></i>已到货检验（柜生命周期起点）
+                <form method="post" asp-action="StatusArrivalCheck" class="ms-2">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="fabh" value="@d.Fabh" />
+                    <input type="hidden" name="unitCode" value="@d.CabinetCode" />
+                    <input type="hidden" name="value" value="false" />
+                    <button type="submit" class="btn btn-outline-secondary revoke-btn"
+                            onclick="return confirm('确定撤销到货检验？');">撤销</button>
+                </form>
+            </div>
+        }
+    </div>
+}
+
+@* ========== 装配员操作区 ========== *@
+@if (Model.CanEditAssembly)
+{
+    <div class="oa-card op-card mb-3">
+        <div class="fw-semibold mb-2"><i class="bi bi-tools me-1"></i>装配员操作</div>
+        @if (!s.ArrivalChecked)
+        {
+            <div class="alert alert-warning py-2 small mb-0">⚠ 元件尚未到货检验，暂不能装配</div>
+        }
+        else if (!s.AssemblyDone)
+        {
+            <form method="post" asp-action="StatusAssembly" class="mb-2">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="fabh" value="@d.Fabh" />
+                <input type="hidden" name="unitCode" value="@d.CabinetCode" />
+                <label class="form-label small text-muted">进度</label>
+                <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+                    @foreach (var p in new[] { 0, 25, 50, 75, 100 })
+                    {
+                        <label class="btn btn-outline-primary btn-sm">
+                            <input type="radio" name="progress" value="@p" autocomplete="off"
+                                   @(s.AssemblyProgress == p ? "checked" : "") />
+                            @p%
+                        </label>
+                    }
+                    <input type="number" name="progressOther" min="1" max="99"
+                           class="form-control form-control-sm" style="width: 100px;"
+                           placeholder="其他 %" value="@(new[]{0,25,50,75,100}.Contains(s.AssemblyProgress) ? "" : s.AssemblyProgress.ToString())" />
+                </div>
+                <label class="form-label small text-muted">备注</label>
+                <textarea name="note" class="form-control form-control-sm mb-2" rows="2" maxlength="500">@s.AssemblyNote</textarea>
+                <button type="submit" class="btn btn-primary btn-sm">
+                    <i class="bi bi-save me-1"></i>保存进度
+                </button>
+            </form>
+            <form method="post" asp-action="StatusAssemblyDone">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="fabh" value="@d.Fabh" />
+                <input type="hidden" name="unitCode" value="@d.CabinetCode" />
+                <input type="hidden" name="value" value="true" />
+                <button type="submit" class="btn btn-success btn-sm"
+                        onclick="return confirm('确认装配完成？');">
+                    <i class="bi bi-check2-circle me-1"></i>装配完成
+                </button>
+            </form>
+        }
+        else
+        {
+            <div class="d-flex align-items-center small text-success">
+                <i class="bi bi-check-circle-fill me-1"></i>装配已完成
+                <form method="post" asp-action="StatusAssemblyDone" class="ms-2">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="fabh" value="@d.Fabh" />
+                    <input type="hidden" name="unitCode" value="@d.CabinetCode" />
+                    <input type="hidden" name="value" value="false" />
+                    <button type="submit" class="btn btn-outline-secondary revoke-btn"
+                            onclick="return confirm('确定撤销装配完成？');">撤销</button>
+                </form>
+            </div>
+        }
+    </div>
+}
+
+@* ========== 质检员操作区 ========== *@
+@if (Model.CanEditQc)
+{
+    <div class="oa-card op-card mb-3">
+        <div class="fw-semibold mb-2"><i class="bi bi-clipboard2-check me-1"></i>质检员操作</div>
+        @if (!s.AssemblyDone)
+        {
+            <div class="alert alert-warning py-2 small mb-0">⚠ 装配未完成，不能质检</div>
+        }
+        else if (!s.QcDone)
+        {
+            <form method="post" asp-action="StatusQcDone">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="fabh" value="@d.Fabh" />
+                <input type="hidden" name="unitCode" value="@d.CabinetCode" />
+                <input type="hidden" name="value" value="true" />
+                <label class="form-label small text-muted">备注</label>
+                <textarea name="note" class="form-control form-control-sm mb-2" rows="2" maxlength="500">@s.QcNote</textarea>
+                <button type="submit" class="btn btn-success btn-sm"
+                        onclick="return confirm('确认质检完成？');">
+                    <i class="bi bi-check2-circle me-1"></i>质检完成
+                </button>
+            </form>
+        }
+        else
+        {
+            <div class="small">
+                <div class="text-success"><i class="bi bi-check-circle-fill me-1"></i>质检已完成</div>
+                @if (!string.IsNullOrWhiteSpace(s.QcNote))
+                {
+                    <div class="text-muted mt-1">备注：@s.QcNote</div>
+                }
+                <form method="post" asp-action="StatusQcDone" class="mt-1">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="fabh" value="@d.Fabh" />
+                    <input type="hidden" name="unitCode" value="@d.CabinetCode" />
+                    <input type="hidden" name="value" value="false" />
+                    <button type="submit" class="btn btn-outline-secondary revoke-btn"
+                            onclick="return confirm('确定撤销质检完成？');">撤销</button>
+                </form>
+            </div>
+        }
+    </div>
+}
+
+@* ========== 生产管理发货操作区 ========== *@
+@if (Model.CanEditShip)
+{
+    <div class="oa-card op-card mb-3">
+        <div class="fw-semibold mb-2"><i class="bi bi-truck me-1"></i>发货操作（生产管理）</div>
+        @if (!s.QcDone)
+        {
+            <div class="alert alert-warning py-2 small mb-0">⚠ 质检未完成，暂不能发货</div>
+        }
+        else if (!s.ShipDone)
+        {
+            <form method="post" asp-action="StatusShip">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="fabh" value="@d.Fabh" />
+                <input type="hidden" name="unitCode" value="@d.CabinetCode" />
+                <input type="hidden" name="value" value="true" />
+                <button type="submit" class="btn btn-success btn-sm"
+                        onclick="return confirm('确认发货完成？');">
+                    <i class="bi bi-box-seam me-1"></i>标记发货完成
+                </button>
+            </form>
+        }
+        else
+        {
+            <div class="d-flex align-items-center small text-success">
+                <i class="bi bi-check-circle-fill me-1"></i>已发货
+                @if (Model.IsAdmin)
+                {
+                    <form method="post" asp-action="StatusShip" class="ms-2">
+                        @Html.AntiForgeryToken()
+                        <input type="hidden" name="fabh" value="@d.Fabh" />
+                        <input type="hidden" name="unitCode" value="@d.CabinetCode" />
+                        <input type="hidden" name="value" value="false" />
+                        <button type="submit" class="btn btn-outline-secondary revoke-btn"
+                                onclick="return confirm('确定撤销发货？');">撤销</button>
+                    </form>
+                }
+            </div>
+        }
+    </div>
+}
+
+@* ========== 装配照片 ========== *@
+<div class="oa-card mb-3">
+    <div class="d-flex align-items-center mb-2">
+        <div class="fw-semibold"><i class="bi bi-camera me-1"></i>装配照片 (@Model.Photos.Count/5)</div>
+        @if (Model.CanUploadPhoto && !s.ShipDone && Model.Photos.Count < 5)
+        {
+            <form method="post" asp-action="PhotoUpload" enctype="multipart/form-data" class="ms-auto d-flex align-items-center gap-2">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="fabh" value="@d.Fabh" />
+                <input type="hidden" name="unitCode" value="@d.CabinetCode" />
+                <input type="file" name="file" accept="image/jpeg,image/png" class="form-control form-control-sm" required style="width: 220px;" />
+                <button type="submit" class="btn btn-sm btn-primary">
+                    <i class="bi bi-upload me-1"></i>上传
+                </button>
+            </form>
+        }
+    </div>
+    @if (Model.Photos.Count == 0)
+    {
+        <div class="small text-muted">暂无照片</div>
+    }
+    else
+    {
+        <div class="d-flex flex-wrap gap-2">
+            @foreach (var ph in Model.Photos)
+            {
+                var canDelete = Model.CanDeleteAnyPhoto
+                    || (Model.CanUploadPhoto && string.Equals(ph.UploadedBy, Model.CurrentUserName, StringComparison.Ordinal));
+                <div class="photo-thumb">
+                    <a href="@ph.Url" target="_blank"><img src="@ph.Url" alt="装配照片" /></a>
+                    @if (canDelete)
+                    {
+                        <form method="post" asp-action="PhotoDelete" class="d-inline">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="id" value="@ph.Id" />
+                            <input type="hidden" name="fabh" value="@d.Fabh" />
+                            <input type="hidden" name="unitCode" value="@d.CabinetCode" />
+                            <button type="submit" class="del-x"
+                                    onclick="return confirm('确定删除此照片？');" title="删除">×</button>
+                        </form>
+                    }
+                </div>
+            }
+        </div>
+    }
+    @if (s.ShipDone && Model.CanUploadPhoto)
+    {
+        <div class="small text-muted mt-2">已发货完成，不能再上传照片。</div>
+    }
+</div>
+
+@* ========== 元件清单 ========== *@
+<div class="oa-card p-0 mb-3">
+    <div class="p-3 border-bottom d-flex align-items-center">
+        <div class="fw-semibold"><i class="bi bi-list-ul me-1"></i>元件清单</div>
+        <span class="text-muted small ms-2">共 @d.Components.Count 项</span>
+        @if (Model.CanEditAssembly && d.Components.Count > 0)
+        {
+            <span class="ms-auto text-muted small">点击行标记已拿取（仅本次浏览）</span>
+        }
+    </div>
+    @if (d.Components.Count == 0)
+    {
+        <div class="p-3 text-muted small">此柜下暂无元件明细</div>
+    }
+    else
+    {
+        <div class="table-responsive d-none d-md-block">
+            <table class="table table-hover align-middle mb-0 oa-table">
+                <thead>
+                    <tr>
+                        <th style="width: 60px;">序号</th>
+                        <th>名称</th>
+                        <th>规格</th>
+                        <th class="text-end" style="width: 100px;">数量</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @for (var i = 0; i < d.Components.Count; i++)
+                    {
+                        var c = d.Components[i];
+                        <tr class="@(Model.CanEditAssembly ? "js-pick-row" : "")">
+                            <td>@(i + 1)</td>
+                            <td>@(string.IsNullOrWhiteSpace(c.Name) ? "—" : c.Name)</td>
+                            <td>@(string.IsNullOrWhiteSpace(c.Spec) ? "—" : c.Spec)</td>
+                            <td class="text-end">@c.Quantity.ToString("0.##")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <div class="d-md-none p-2">
+            @for (var i = 0; i < d.Components.Count; i++)
+            {
+                var c = d.Components[i];
+                <div class="oa-card mb-2 @(Model.CanEditAssembly ? "js-pick-row" : "")">
+                    <div class="d-flex align-items-center">
+                        <div class="fw-semibold text-primary me-2">#@(i + 1)</div>
+                        <div class="fw-semibold">@(string.IsNullOrWhiteSpace(c.Name) ? "—" : c.Name)</div>
+                        <div class="ms-auto small text-muted">×@c.Quantity.ToString("0.##")</div>
+                    </div>
+                    <div class="small text-muted mt-1">@(string.IsNullOrWhiteSpace(c.Spec) ? "" : c.Spec)</div>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@section Scripts {
+    <script>
+        (function () {
+            document.querySelectorAll(".js-pick-row").forEach((el) => {
+                el.addEventListener("click", () => el.classList.toggle("is-picked"));
+            });
+
+            // 装配进度：25/50/75/100 单选框 与 "其他" 数字框 互斥
+            const other = document.querySelector('input[name="progressOther"]');
+            const radios = document.querySelectorAll('input[name="progress"]');
+            if (other) {
+                other.addEventListener('input', () => {
+                    if (other.value !== '') radios.forEach(r => r.checked = false);
+                });
+                radios.forEach(r => r.addEventListener('change', () => {
+                    if (r.checked) other.value = '';
+                }));
+                // 提交前：若 other 有值，把它塞进 progress
+                const form = other.closest('form');
+                if (form) {
+                    form.addEventListener('submit', (e) => {
+                        if (other.value !== '') {
+                            const hidden = document.createElement('input');
+                            hidden.type = 'hidden';
+                            hidden.name = 'progress';
+                            hidden.value = other.value;
+                            form.appendChild(hidden);
+                        }
+                    });
+                }
+            }
+        })();
+    </script>
+}

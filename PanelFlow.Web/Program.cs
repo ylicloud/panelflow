@@ -49,6 +49,19 @@ builder.Services.AddScoped<IPriceHistoryService, PriceHistoryService>();
 builder.Services.AddScoped<IPriceQueryService, PriceQueryService>();
 builder.Services.AddScoped<IPurchaseService, PurchaseService>();
 builder.Services.AddScoped<IQuotationSummaryService, QuotationSummaryService>();
+builder.Services.AddScoped<IAssemblyService, AssemblyService>();
+builder.Services.AddScoped<ICabinetQrService, CabinetQrService>();
+builder.Services.AddScoped<ICabinetStatusService, CabinetStatusService>();
+builder.Services.AddScoped<ICabinetAssignService, CabinetAssignService>();
+builder.Services.AddScoped<ICabinetPhotoService>(sp =>
+{
+    var db = sp.GetRequiredService<ApplicationDbContext>();
+    var env = sp.GetRequiredService<IWebHostEnvironment>();
+    var webRoot = string.IsNullOrEmpty(env.WebRootPath)
+        ? Path.Combine(env.ContentRootPath, "wwwroot")
+        : env.WebRootPath;
+    return new CabinetPhotoService(db, webRoot);
+});
 builder.Services.AddSingleton<IPermissionService, PermissionService>();
 
 // ===== Session =====

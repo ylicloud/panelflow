@@ -15,17 +15,17 @@ set -euo pipefail
 
 # ==================== 配置区 ====================
 SERVER_USER="sunny"
-SERVER_HOST="hp3"
+SERVER_HOST="192.168.8.7"
 SERVER_PATH="/var/www/PanelFlow"
 SERVICE_NAME="panelflow"
 
 # WSL 路径（shell / rsync / mkdir）
-PROJECT_DIR="/mnt/d/repos/panelflow/PanelFlow.Web"
-PUBLISH_DIR="/mnt/d/work/PanelFlow/publish"
+PROJECT_DIR="/mnt/c/Users/A/Desktop/panelflow-main/PanelFlow.Web"
+PUBLISH_DIR="/mnt/c/Users/A/Desktop/panelflow-main/publish"
 
 # 供 Windows 版 dotnet.exe 使用的路径（正斜杠亦可）
-WIN_PROJECT_CSPROJ="D:/repos/panelflow/PanelFlow.Web/PanelFlow.Web.csproj"
-WIN_PUBLISH_DIR="D:/work/PanelFlow/publish"
+WIN_PROJECT_CSPROJ="C:/Users/A/Desktop/panelflow-main/PanelFlow.Web/PanelFlow.Web.csproj"
+WIN_PUBLISH_DIR="C:/Users/A/Desktop/panelflow-main/publish"
 
 # Windows SDK（WSL 内通常优先走此路径；若已安装 Linux SDK 会优先用 PATH 中的 dotnet）
 WIN_DOTNET="/mnt/c/Program Files/dotnet/dotnet.exe"
@@ -89,8 +89,8 @@ is_windows_dotnet() {
 }
 
 ensure_prereqs() {
-    if [[ ! -d /mnt/d ]]; then
-        echo -e "${RED}错误: 未挂载 /mnt/d，请确认在 WSL2 中运行，且已启用驱动器挂载${NC}"
+    if [[ ! -d /mnt/c ]]; then
+        echo -e "${RED}错误: 未挂载 /mnt/c，请确认在 WSL2 中运行，且已启用驱动器挂载${NC}"
         exit 1
     fi
     if [[ ! -d "$PROJECT_DIR" ]]; then

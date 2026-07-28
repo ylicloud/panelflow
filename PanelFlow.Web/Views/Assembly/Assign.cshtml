@@ -1,0 +1,190 @@
+@model PanelFlow.Web.Models.Assembly.CabinetAssignViewModel
+@{
+    var v = Model.View;
+    ViewData["Title"] = $"分配 - {v.CabinetName}";
+}
+
+<style>
+    .assign-item-row td { vertical-align: middle; }
+    .assign-orphan-row td { background-color: #fff8e1; }
+</style>
+
+<div class="mb-3">
+    <div class="d-flex align-items-center flex-wrap gap-2">
+        <h5 class="fw-bold mb-0 me-2">
+            <i class="bi bi-diagram-3 me-1 text-primary"></i>@v.CabinetName
+            <small class="text-muted ms-2">@v.UnitCode</small>
+        </h5>
+        <a class="ms-auto btn btn-sm btn-outline-secondary"
+           asp-action="Cabinets" asp-route-fabh="@v.Fabh">
+            <i class="bi bi-arrow-left me-1"></i>返回柜列表
+        </a>
+    </div>
+    <div class="small text-muted mt-1">
+        报价单：@v.Fabh
+        @(string.IsNullOrWhiteSpace(v.QuotationName) ? "" : $" · {v.QuotationName}")
+    </div>
+</div>
+
+@if (TempData["Ok"] is string okMsg)
+{
+    <div class="alert alert-success py-2">@okMsg</div>
+}
+@if (TempData["Err"] is string errMsg)
+{
+    <div class="alert alert-danger py-2">@errMsg</div>
+}
+
+<form method="post" asp-action="AssignSave">
+    @Html.AntiForgeryToken()
+    <input type="hidden" name="Fabh" value="@v.Fabh" />
+    <input type="hidden" name="UnitCode" value="@v.UnitCode" />
+
+    <div class="oa-card mb-3">
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label class="form-label small text-muted">装配员</label>
+                <select name="AssignedAssembler" class="form-select">
+                    <option value="">— 未分配 —</option>
+                    @foreach (var c in v.AssemblerCandidates)
+                    {
+                        var selected = string.Equals(c.UserName, v.AssignedAssembler, StringComparison.Ordinal);
+                        <option value="@c.UserName" selected="@selected">
+                            @(string.IsNullOrWhiteSpace(c.DisplayName) ? c.UserName : $"{c.DisplayName} ({c.UserName})")
+                        </option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label small text-muted">质检员</label>
+                <select name="AssignedInspector" class="form-select">
+                    <option value="">— 未分配 —</option>
+                    @foreach (var c in v.InspectorCandidates)
+                    {
+                        var selected = string.Equals(c.UserName, v.AssignedInspector, StringComparison.Ordinal);
+                        <option value="@c.UserName" selected="@selected">
+                            @(string.IsNullOrWhiteSpace(c.DisplayName) ? c.UserName : $"{c.DisplayName} ({c.UserName})")
+                        </option>
+                    }
+                </select>
+            </div>
+        </div>
+    </div>
+
+    <div class="oa-card p-0">
+        <div class="p-3 border-bottom d-flex align-items-center flex-wrap gap-2">
+            <div class="fw-semibold">采购员分配（按元件行）</div>
+            <span class="text-muted small ms-2">共 @v.Items.Count 行</span>
+            <div class="ms-auto d-flex align-items-center gap-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnSelectAll">全选</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="btnInvertSelect">反选</button>
+                <select class="form-select form-select-sm" id="batchPurchaser" style="width: 200px;">
+                    <option value="">— 选择采购员 —</option>
+                    @foreach (var c in v.PurchaserCandidates)
+                    {
+                        <option value="@c.UserName">
+                            @(string.IsNullOrWhiteSpace(c.DisplayName) ? c.UserName : $"{c.DisplayName} ({c.UserName})")
+                        </option>
+                    }
+                </select>
+                <button type="button" class="btn btn-sm btn-primary" id="btnApplyBatch">批量应用</button>
+            </div>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0 oa-table">
+                <thead>
+                    <tr>
+                        <th style="width: 40px;"><input type="checkbox" id="chkAll" class="form-check-input" /></th>
+                        <th>名称</th>
+                        <th>规格</th>
+                        <th>物资代号</th>
+                        <th class="text-end" style="width: 90px;">数量</th>
+                        <th style="width: 240px;">采购员</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @for (var i = 0; i < v.Items.Count; i++)
+                    {
+                        var it = v.Items[i];
+                        var rowClass = it.IsOrphan ? "assign-item-row assign-orphan-row" : "assign-item-row";
+                        <tr class="@rowClass">
+                            <td>
+                                <input type="checkbox" class="form-check-input js-row-chk" />
+                                <input type="hidden" name="PurchaseAssignments[@i].ItemCode" value="@it.ItemCode" />
+                                <input type="hidden" name="PurchaseAssignments[@i].ItemName" value="@it.ItemName" />
+                                <input type="hidden" name="PurchaseAssignments[@i].ItemSpec" value="@it.ItemSpec" />
+                                <input type="hidden" name="PurchaseAssignments[@i].ItemWzdh" value="@it.ItemWzdh" />
+                                <input type="hidden" name="PurchaseAssignments[@i].Quantity" value="@it.Quantity" />
+                            </td>
+                            <td>
+                                @(string.IsNullOrWhiteSpace(it.ItemName) ? "—" : it.ItemName)
+                                @if (it.IsOrphan)
+                                {
+                                    <span class="badge bg-warning text-dark ms-1">已从报价单删除</span>
+                                }
+                            </td>
+                            <td>@(string.IsNullOrWhiteSpace(it.ItemSpec) ? "—" : it.ItemSpec)</td>
+                            <td class="small text-muted">@(string.IsNullOrWhiteSpace(it.ItemWzdh) ? "—" : it.ItemWzdh)</td>
+                            <td class="text-end">@it.Quantity.ToString("0.##")</td>
+                            <td>
+                                <select name="PurchaseAssignments[@i].PurchaserName"
+                                        class="form-select form-select-sm js-row-purchaser">
+                                    <option value="">— 未分配 —</option>
+                                    @foreach (var c in v.PurchaserCandidates)
+                                    {
+                                        var selected = string.Equals(c.UserName, it.PurchaserName, StringComparison.Ordinal);
+                                        <option value="@c.UserName" selected="@selected">
+                                            @(string.IsNullOrWhiteSpace(c.DisplayName) ? c.UserName : $"{c.DisplayName} ({c.UserName})")
+                                        </option>
+                                    }
+                                </select>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="d-flex justify-content-end gap-2 mt-3">
+        <a class="btn btn-outline-secondary"
+           asp-action="Cabinets" asp-route-fabh="@v.Fabh">取消</a>
+        <button type="submit" class="btn btn-primary">
+            <i class="bi bi-save me-1"></i>保存全部分配
+        </button>
+    </div>
+</form>
+
+@section Scripts {
+    <script>
+        (function () {
+            const chkAll = document.getElementById('chkAll');
+            const rowChecks = () => document.querySelectorAll('.js-row-chk');
+
+            chkAll.addEventListener('change', function () {
+                rowChecks().forEach(c => { c.checked = chkAll.checked; });
+            });
+
+            document.getElementById('btnSelectAll').addEventListener('click', function () {
+                rowChecks().forEach(c => { c.checked = true; });
+                chkAll.checked = true;
+            });
+
+            document.getElementById('btnInvertSelect').addEventListener('click', function () {
+                rowChecks().forEach(c => { c.checked = !c.checked; });
+                chkAll.checked = false;
+            });
+
+            document.getElementById('btnApplyBatch').addEventListener('click', function () {
+                const val = document.getElementById('batchPurchaser').value;
+                document.querySelectorAll('.js-row-chk').forEach((chk, idx) => {
+                    if (chk.checked) {
+                        const row = chk.closest('tr');
+                        const sel = row.querySelector('.js-row-purchaser');
+                        if (sel) sel.value = val;
+                    }
+                });
+            });
+        })();
+    </script>
+}

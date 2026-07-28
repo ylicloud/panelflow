@@ -1,0 +1,101 @@
+@model PanelFlow.Web.Models.Assembly.GuestCabinetViewModel
+@{
+    var s = Model.Status;
+    ViewData["Title"] = $"{Model.CabinetName} - 进度查询";
+    string Fmt(DateTime? t) => t.HasValue ? t.Value.ToString("yyyy-MM-dd HH:mm") : "—";
+}
+
+<style>
+    .life-line { display: flex; align-items: center; gap: .5rem; padding: .3rem 0; }
+    .life-done { color: #198754; }
+    .life-todo { color: #adb5bd; }
+    .progress-track { height: 8px; }
+    .stage-badge-lg { font-size: .95rem; padding: .4rem .7rem; }
+</style>
+
+<div class="mb-3">
+    <div class="d-flex align-items-center flex-wrap gap-2">
+        <h5 class="fw-bold mb-0 me-2">
+            <i class="bi bi-hdd-stack me-1 text-primary"></i>@Model.CabinetName
+        </h5>
+        <span class="badge bg-light text-dark border">编码 @Model.CabinetCode</span>
+        <span class="badge bg-info-subtle text-info-emphasis border stage-badge-lg">@s.StageText</span>
+    </div>
+    <div class="small text-muted mt-1">
+        报价单：@Model.Fabh
+        @(string.IsNullOrWhiteSpace(Model.QuotationName) ? "" : $" · {Model.QuotationName}")
+    </div>
+</div>
+
+<div class="alert alert-info py-2 small">
+    <i class="bi bi-info-circle me-1"></i>访客模式：仅展示柜进度和生命周期，不显示人员/备注/照片。
+    <a asp-controller="Account" asp-action="Login" class="ms-1">登录</a> 可查看完整信息。
+</div>
+
+<div class="oa-card mb-3">
+    <div class="fw-semibold mb-2"><i class="bi bi-hourglass-split me-1"></i>柜生命周期</div>
+    <div class="row g-2">
+        <div class="col-md-6">
+            <div class="life-line">
+                <i class="bi @(s.ArrivalChecked ? "bi-check-circle-fill life-done" : "bi-circle life-todo")"></i>
+                <span class="text-muted small">出生（到货检验合格）</span>
+                <span class="ms-auto small">@Fmt(s.ArrivalCheckedAt)</span>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="life-line">
+                <i class="bi @(s.AssemblyDone ? "bi-check-circle-fill life-done" : "bi-circle life-todo")"></i>
+                <span class="text-muted small">装配完成</span>
+                <span class="ms-auto small">@Fmt(s.AssemblyDoneAt)</span>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="life-line">
+                <i class="bi @(s.QcDone ? "bi-check-circle-fill life-done" : "bi-circle life-todo")"></i>
+                <span class="text-muted small">质检完成</span>
+                <span class="ms-auto small">@Fmt(s.QcDoneAt)</span>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="life-line">
+                <i class="bi @(s.ShipDone ? "bi-check-circle-fill life-done" : "bi-circle life-todo")"></i>
+                <span class="text-muted small">发货完成</span>
+                <span class="ms-auto small">@Fmt(s.ShipDoneAt)</span>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="oa-card mb-3">
+    <div class="d-flex align-items-center mb-2">
+        <div class="fw-semibold"><i class="bi bi-signpost-split me-1"></i>进度</div>
+        <div class="ms-auto small text-muted">当前阶段：<span class="fw-semibold">@s.StageText</span></div>
+    </div>
+    <ul class="list-unstyled small mb-0">
+        <li class="life-line">
+            <i class="bi @(s.PurchaseOrdered ? "bi-check-circle-fill life-done" : "bi-circle life-todo")"></i>
+            <span>已下单采购</span>
+        </li>
+        <li class="life-line">
+            <i class="bi @(s.ArrivalChecked ? "bi-check-circle-fill life-done" : "bi-circle life-todo")"></i>
+            <span>到货检验完成</span>
+        </li>
+        <li class="life-line d-block">
+            <div class="d-flex align-items-center">
+                <i class="bi @(s.AssemblyDone ? "bi-check-circle-fill life-done" : (s.AssemblyProgress > 0 ? "bi-hourglass-split text-primary" : "bi-circle life-todo"))"></i>
+                <span class="ms-2">装配 @s.AssemblyProgress%</span>
+            </div>
+            <div class="progress progress-track mt-1">
+                <div class="progress-bar @(s.AssemblyDone ? "bg-success" : "bg-primary")" style="width:@s.AssemblyProgress%"></div>
+            </div>
+        </li>
+        <li class="life-line">
+            <i class="bi @(s.QcDone ? "bi-check-circle-fill life-done" : "bi-circle life-todo")"></i>
+            <span>质检完成</span>
+        </li>
+        <li class="life-line">
+            <i class="bi @(s.ShipDone ? "bi-check-circle-fill life-done" : "bi-circle life-todo")"></i>
+            <span>发货完成</span>
+        </li>
+    </ul>
+</div>

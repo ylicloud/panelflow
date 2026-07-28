@@ -83,33 +83,61 @@ public abstract class ReportDocumentBase : IDocument
     protected static IContainer HeaderCellStyle(IContainer c) =>
         CellStyle(c).Background(Colors.Grey.Lighten3).DefaultTextStyle(x => x.Bold());
 
+    private static string _registeredFamily = "Arial";
+
     private static void RegisterChineseFont()
     {
         if (_fontRegistered) return;
 
-        var fontsDir = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
-        var candidates = new[] { "msyh.ttc", "msyhbd.ttc", "simhei.ttf", "simsun.ttc" };
-        foreach (var file in candidates)
+        // Windows: 从系统 Fonts 目录挑一个中文字体
+        var winFonts = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
+        var winCandidates = new (string File, string Family)[]
         {
-            var path = Path.Combine(fontsDir, file);
-            if (!File.Exists(path)) continue;
-            try
-            {
-                using var stream = File.OpenRead(path);
-                FontManager.RegisterFont(stream);
-                _fontRegistered = true;
-                return;
-            }
-            catch
-            {
-                // 尝试下一个字体
-            }
+            ("msyh.ttc",   "Microsoft YaHei"),
+            ("msyhbd.ttc", "Microsoft YaHei"),
+            ("simhei.ttf", "SimHei"),
+            ("simsun.ttc", "SimSun")
+        };
+        foreach (var (file, family) in winCandidates)
+        {
+            if (TryRegister(Path.Combine(winFonts, file), family)) return;
+        }
+
+        // Linux: 常见的中文字体安装路径（fonts-noto-cjk / wqy-zenhei / wqy-microhei）
+        var linuxCandidates = new (string Path, string Family)[]
+        {
+            ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",     "Noto Sans CJK SC"),
+            ("/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",    "Noto Serif CJK SC"),
+            ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",               "WenQuanYi Zen Hei"),
+            ("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",             "WenQuanYi Micro Hei"),
+            ("/usr/share/fonts/truetype/arphic/uming.ttc",                 "AR PL UMing CN")
+        };
+        foreach (var (path, family) in linuxCandidates)
+        {
+            if (TryRegister(path, family)) return;
+        }
+    }
+
+    private static bool TryRegister(string path, string family)
+    {
+        if (!File.Exists(path)) return false;
+        try
+        {
+            using var stream = File.OpenRead(path);
+            FontManager.RegisterFont(stream);
+            _registeredFamily = family;
+            _fontRegistered = true;
+            return true;
+        }
+        catch
+        {
+            return false;
         }
     }
 
     private static string GetFontFamily()
     {
         RegisterChineseFont();
-        return _fontRegistered ? "Microsoft YaHei" : "Arial";
+        return _fontRegistered ? _registeredFamily : "Arial";
     }
 }

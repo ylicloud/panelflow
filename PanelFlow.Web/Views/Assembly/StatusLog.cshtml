@@ -1,0 +1,95 @@
+@using PanelFlow.Core.Services
+@model PanelFlow.Web.Models.Assembly.CabinetStatusLogViewModel
+@{
+    ViewData["Title"] = $"{Model.CabinetName} - 流转历史";
+    string FieldZh(string f) => f switch
+    {
+        "PurchaseOrdered" => "下单采购",
+        "ArrivalChecked" => "到货检验",
+        "AssemblyProgress" => "装配进度",
+        "AssemblyNote" => "装配备注",
+        "AssemblyDone" => "装配完成",
+        "QcDone" => "质检完成",
+        "QcNote" => "质检备注",
+        "ShipDone" => "发货完成",
+        "AssignedAssembler" => "装配员分配",
+        "AssignedInspector" => "质检员分配",
+        "PurchaseAssignments" => "采购员分配",
+        _ => f
+    };
+    string ActionBadgeClass(string a) => a switch
+    {
+        "Set" => "bg-primary",
+        "Revoke" => "bg-warning text-dark",
+        _ => "bg-secondary"
+    };
+    string ActionZh(string a) => a switch
+    {
+        "Set" => "设置",
+        "Revoke" => "撤销",
+        _ => a
+    };
+}
+
+<div class="mb-3">
+    <div class="d-flex align-items-center flex-wrap gap-2">
+        <h5 class="fw-bold mb-0 me-2">
+            <i class="bi bi-clock-history me-1 text-primary"></i>@Model.CabinetName
+            <small class="text-muted ms-2">流转历史</small>
+        </h5>
+        <span class="badge bg-light text-dark border">编码 @Model.UnitCode</span>
+        <a class="ms-auto btn btn-sm btn-outline-secondary"
+           asp-action="Cabinet"
+           asp-route-fabh="@Model.Fabh"
+           asp-route-cabinetCode="@Model.UnitCode">
+            <i class="bi bi-arrow-left me-1"></i>返回柜详情
+        </a>
+    </div>
+    <div class="small text-muted mt-1">
+        报价单：@Model.Fabh
+        @(string.IsNullOrWhiteSpace(Model.QuotationName) ? "" : $" · {Model.QuotationName}")
+    </div>
+</div>
+
+<div class="oa-card p-0">
+    @if (Model.Logs.Count == 0)
+    {
+        <div class="p-4 text-center text-muted">暂无流转记录</div>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0 oa-table">
+                <thead>
+                    <tr>
+                        <th style="width: 160px;">时间</th>
+                        <th style="width: 130px;">字段</th>
+                        <th style="width: 80px;">动作</th>
+                        <th>旧值 → 新值</th>
+                        <th style="width: 120px;">操作人</th>
+                        <th style="width: 100px;">角色</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var log in Model.Logs)
+                    {
+                        <tr>
+                            <td class="small text-muted">@log.ChangedAt.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                            <td>@FieldZh(log.FieldName)</td>
+                            <td><span class="badge @ActionBadgeClass(log.Action)">@ActionZh(log.Action)</span></td>
+                            <td class="small">
+                                <span class="text-muted">@(string.IsNullOrEmpty(log.OldValue) ? "—" : log.OldValue)</span>
+                                <i class="bi bi-arrow-right mx-1 text-muted"></i>
+                                <span class="fw-semibold">@(string.IsNullOrEmpty(log.NewValue) ? "—" : log.NewValue)</span>
+                            </td>
+                            <td>@(string.IsNullOrWhiteSpace(log.ChangedBy) ? "—" : log.ChangedBy)</td>
+                            <td class="small text-muted">
+                                @(log.ChangedByRole.HasValue ? RoleMapper.GetRoleName(log.ChangedByRole.Value) : "—")
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</div>
