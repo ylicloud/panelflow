@@ -14,4 +14,9 @@ public class BjfatQuotation
     public string khbh { get; set; } = string.Empty;
     public decimal falx { get; set; }
     public int dqzt { get; set; }
+
+    /// <summary>
+    /// 所选客户联系人 Id（KHYLB_CONTACT.Id），可空。
+    /// </summary>
+    public int? contact_id { get; set; }
 }

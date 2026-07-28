@@ -68,6 +68,7 @@ public class QuotationService : IQuotationService
                 Remark = (x.q.bz ?? string.Empty).Trim(),
                 CustomerNo = (x.q.khbh ?? string.Empty).Trim(),
                 CustomerName = BuildCustomerName(x.c),
+                ContactId = x.q.contact_id,
                 PlanType = x.q.falx,
                 CurrentStatus = x.q.dqzt
             })
@@ -111,6 +112,7 @@ public class QuotationService : IQuotationService
             Remark = (data.q.bz ?? string.Empty).Trim(),
             CustomerNo = (data.q.khbh ?? string.Empty).Trim(),
             CustomerName = BuildCustomerName(data.c),
+            ContactId = data.q.contact_id,
             PlanType = data.q.falx,
             CurrentStatus = data.q.dqzt
         };
@@ -139,6 +141,7 @@ public class QuotationService : IQuotationService
                 Remark = (q.bz ?? string.Empty).Trim(),
                 CustomerNo = (q.khbh ?? string.Empty).Trim(),
                 CustomerName = BuildCustomerName(c),
+                ContactId = q.contact_id,
                 PlanType = q.falx,
                 CurrentStatus = q.dqzt
             }
@@ -160,6 +163,11 @@ public class QuotationService : IQuotationService
         if (string.IsNullOrWhiteSpace(quoter))
             return (false, "报价人不能为空");
 
+        var (contactOk, contactMessage, resolvedContactId) =
+            await ResolveContactIdAsync(customerNo, dto.ContactId);
+        if (!contactOk)
+            return (false, contactMessage);
+
         var exists = await _db.BjfatQuotations.AnyAsync(x => x.fabh == quotationNo);
         if (exists)
             return (false, $"报价单编号 \"{quotationNo}\" 已存在");
@@ -179,7 +187,8 @@ public class QuotationService : IQuotationService
             bz = Safe(dto.Remark, 50),
             khbh = customerNo,
             falx = 1,
-            dqzt = 1
+            dqzt = 1,
+            contact_id = resolvedContactId
         };
 
         await using var tx = await _db.Database.BeginTransactionAsync();
@@ -231,14 +240,21 @@ VALUES
         if (!allowed)
             return (false, accessMessage);
 
+        var customerNo = Safe(dto.CustomerNo, 10);
+        var (contactOk, contactMessage, resolvedContactId) =
+            await ResolveContactIdAsync(customerNo, dto.ContactId);
+        if (!contactOk)
+            return (false, contactMessage);
+
         entity.fasj = dto.CreatedAt ?? entity.fasj;
         entity.famc = Safe(dto.QuotationName, 50);
         entity.famxbh = dto.PlanModelNo;
         entity.bjr = Safe(dto.Quoter, 10);
         entity.bz = Safe(dto.Remark, 50);
-        entity.khbh = Safe(dto.CustomerNo, 10);
+        entity.khbh = customerNo;
         entity.falx = dto.PlanType;
         entity.dqzt = dto.CurrentStatus;
+        entity.contact_id = resolvedContactId;
 
         _db.BjfatQuotations.Update(entity);
         await _db.SaveChangesAsync();
@@ -432,7 +448,13 @@ VALUES
                     bz = resolvedRemark,
                     khbh = resolvedCustomer,
                     falx = source.falx == 0 ? 1 : source.falx,
-                    dqzt = newDqzt
+                    dqzt = newDqzt,
+                    contact_id = string.Equals(
+                        resolvedCustomer.Trim(),
+                        (source.khbh ?? string.Empty).Trim(),
+                        StringComparison.OrdinalIgnoreCase)
+                        ? source.contact_id
+                        : null
                 });
                 await _db.SaveChangesAsync();
 
@@ -575,6 +597,29 @@ WHERE fabh = {key}");
 
     private static RenameFabhResult FailRename(string message) =>
         new() { Success = false, Message = message };
+
+    /// <summary>
+    /// 校验联系人归属当前客户；未选时返回 null。
+    /// </summary>
+    private async Task<(bool Ok, string Message, int? ContactId)> ResolveContactIdAsync(
+        string customerNo,
+        int? contactId)
+    {
+        if (!contactId.HasValue || contactId.Value <= 0)
+            return (true, string.Empty, null);
+
+        if (string.IsNullOrWhiteSpace(customerNo))
+            return (false, "请先选择客户再选择联系人", null);
+
+        var contact = await _db.KhylbCustomerContacts.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == contactId.Value && x.gsbh == customerNo);
+        if (contact == null)
+            return (false, "所选联系人不属于当前客户", null);
+        if (!contact.is_enabled)
+            return (false, "所选联系人已停用", null);
+
+        return (true, string.Empty, contactId.Value);
+    }
 
     private static string Safe(string? value, int maxLen)
     {

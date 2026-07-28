@@ -143,6 +143,35 @@ public class QuotationController : Controller
     }
 
     /// <summary>
+    /// 按客户编号加载联系人（来源 KHYLB_CONTACT，与客户管理一致）。
+    /// </summary>
+    [HttpGet]
+    public async Task<IActionResult> SearchContacts(string? companyNo)
+    {
+        var key = (companyNo ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(key))
+            return Json(Array.Empty<object>());
+
+        var items = await _db.KhylbCustomerContacts
+            .AsNoTracking()
+            .Where(x => x.gsbh == key && x.is_enabled)
+            .OrderByDescending(x => x.is_default)
+            .ThenBy(x => x.sort_no)
+            .ThenBy(x => x.Id)
+            .Select(x => new
+            {
+                Id = x.Id,
+                ContactName = (x.lxr ?? string.Empty).Trim(),
+                Phone = (x.lxdh ?? string.Empty).Trim(),
+                Title = (x.zw ?? string.Empty).Trim(),
+                IsDefault = x.is_default
+            })
+            .ToListAsync();
+
+        return Json(items);
+    }
+
+    /// <summary>
     /// 结构维护页检索：与 Index 行操作条件一致，仅返回本人且未成立(dqzt≠10)的报价单。
     /// </summary>
     [HttpGet]
@@ -3529,6 +3558,7 @@ WHERE fabh = {fabh}
             Quoter = model.Quoter ?? string.Empty,
             Remark = model.Remark ?? string.Empty,
             CustomerNo = model.CustomerNo ?? string.Empty,
+            ContactId = model.ContactId,
             PlanType = model.PlanType,
             CurrentStatus = model.CurrentStatus
         };
@@ -3545,6 +3575,7 @@ WHERE fabh = {fabh}
             Quoter = before.Quoter,
             Remark = model.Remark ?? string.Empty,
             CustomerNo = model.CustomerNo ?? string.Empty,
+            ContactId = model.ContactId,
             PlanType = before.PlanType,
             CurrentStatus = before.CurrentStatus
         };
@@ -3561,6 +3592,7 @@ WHERE fabh = {fabh}
             Quoter = (loginUserName ?? string.Empty).Trim(),
             Remark = model.Remark ?? string.Empty,
             CustomerNo = model.CustomerNo ?? string.Empty,
+            ContactId = model.ContactId,
             PlanType = 1,
             CurrentStatus = 1
         };
@@ -3577,6 +3609,7 @@ WHERE fabh = {fabh}
             Quoter = dto.Quoter,
             Remark = dto.Remark,
             CustomerNo = dto.CustomerNo,
+            ContactId = dto.ContactId,
             PlanType = dto.PlanType,
             CurrentStatus = dto.CurrentStatus
         };
@@ -3738,6 +3771,9 @@ public class QuotationEditViewModel
     [StringLength(10, ErrorMessage = "别名最多 10 个字符")]
     [Display(Name = "别名")]
     public string? CustomerAlias { get; set; }
+
+    [Display(Name = "联系人")]
+    public int? ContactId { get; set; }
 
     [Display(Name = "方案类型")]
     public decimal PlanType { get; set; }

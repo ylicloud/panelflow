@@ -150,6 +150,12 @@ public class CustomerContactService : ICustomerContactService
         if (entity == null)
             return (false, "联系人不存在");
 
+        var quotationCount = await _db.BjfatQuotations
+            .AsNoTracking()
+            .CountAsync(x => x.contact_id == id);
+        if (quotationCount > 0)
+            return (false, $"该联系人已关联到{quotationCount}个报价单，无法删除");
+
         await using var tx = await _db.Database.BeginTransactionAsync();
         try
         {

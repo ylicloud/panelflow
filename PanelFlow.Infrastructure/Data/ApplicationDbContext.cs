@@ -160,6 +160,7 @@ public class ApplicationDbContext : DbContext
             entity.Property(e => e.khbh).HasColumnName("khbh").HasColumnType("char(10)");
             entity.Property(e => e.falx).HasColumnName("falx").HasColumnType("numeric(18,2)");
             entity.Property(e => e.dqzt).HasColumnName("dqzt");
+            entity.Property(e => e.contact_id).HasColumnName("contact_id");
         });
 
         modelBuilder.Entity<BjbItem>(entity =>

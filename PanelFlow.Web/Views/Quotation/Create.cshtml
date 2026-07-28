@@ -54,6 +54,14 @@
                 <span asp-validation-for="CustomerAlias" class="text-danger small"></span>
             </div>
             <div class="col-md-4">
+                <label asp-for="ContactId" class="form-label"></label>
+                <select asp-for="ContactId" class="form-select form-select-sm" disabled>
+                    <option value="">请先选择客户</option>
+                </select>
+                <div id="contactSelectHint" class="small text-muted mt-1">选择客户后加载该客户下联系人</div>
+                <span asp-validation-for="ContactId" class="text-danger small"></span>
+            </div>
+            <div class="col-md-4">
                 <label asp-for="Remark" class="form-label"></label>
                 <input asp-for="Remark" class="form-control form-control-sm" />
                 <span asp-validation-for="Remark" class="text-danger small"></span>
@@ -72,78 +80,11 @@
 @section Scripts {
     <partial name="_ValidationScriptsPartial" />
     <script>
-        (() => {
-            const keywordInput = document.getElementById("customerKeyword");
-            const searchBtn = document.getElementById("customerSearchBtn");
-            const hint = document.getElementById("customerSearchHint");
-            const resultBox = document.getElementById("customerSearchResult");
-            const companyNoInput = document.getElementById("CustomerNo");
-            const companyNameInput = document.getElementById("CustomerName");
-            const aliasInput = document.getElementById("CustomerAlias");
-
-            function setHint(text, isError = false) {
-                hint.textContent = text;
-                hint.className = isError ? "small text-danger mt-1" : "small text-muted mt-1";
-            }
-
-            function clearResult() {
-                resultBox.innerHTML = "";
-                resultBox.classList.add("d-none");
-            }
-
-            function chooseCustomer(item) {
-                companyNoInput.value = item.companyNo || "";
-                companyNameInput.value = item.companyName || "";
-                aliasInput.value = item.alias || "";
-                clearResult();
-                setHint(`已选择：${companyNameInput.value} (${aliasInput.value})`);
-            }
-
-            async function search() {
-                const keyword = (keywordInput.value || "").trim();
-                clearResult();
-                if (!keyword) {
-                    setHint("请输入搜索关键字", true);
-                    return;
-                }
-
-                setHint("搜索中...");
-                try {
-                    const url = `@Url.Action("SearchCustomers", "Quotation")?keyword=${encodeURIComponent(keyword)}`;
-                    const response = await fetch(url, { method: "GET" });
-                    if (!response.ok) {
-                        setHint("搜索失败，请稍后重试", true);
-                        return;
-                    }
-
-                    const list = await response.json();
-                    if (!Array.isArray(list) || list.length === 0) {
-                        setHint("未找到匹配客户", true);
-                        return;
-                    }
-
-                    list.forEach(item => {
-                        const button = document.createElement("button");
-                        button.type = "button";
-                        button.className = "list-group-item list-group-item-action";
-                        button.textContent = `${item.companyName} (${item.alias}) [${item.companyNo}]`;
-                        button.addEventListener("click", () => chooseCustomer(item));
-                        resultBox.appendChild(button);
-                    });
-                    resultBox.classList.remove("d-none");
-                    setHint(`找到 ${list.length} 条，请点击选择`);
-                } catch {
-                    setHint("搜索异常，请稍后重试", true);
-                }
-            }
-
-            searchBtn.addEventListener("click", search);
-            keywordInput.addEventListener("keydown", e => {
-                if (e.key === "Enter") {
-                    e.preventDefault();
-                    search();
-                }
-            });
-        })();
+        window.quotationEditConfig = {
+            searchCustomersUrl: "@Url.Action("SearchCustomers", "Quotation")",
+            searchContactsUrl: "@Url.Action("SearchContacts", "Quotation")",
+            initialContactId: @(Model.ContactId.HasValue ? Model.ContactId.Value.ToString() : "null")
+        };
     </script>
+    <script src="~/js/quotation-edit.js" asp-append-version="true"></script>
 }

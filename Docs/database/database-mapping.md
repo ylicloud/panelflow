@@ -128,6 +128,7 @@ DTO：`PanelFlow.Core/Models/QuotationDto.cs`
 - `Quoter` -> `BJFAT.bjr`
 - `Remark` -> `BJFAT.bz`
 - `CustomerNo` -> `BJFAT.khbh`
+- `ContactId` -> `BJFAT.contact_id`（可空，关联 `KHYLB_CONTACT.Id`）
 - `PlanType` -> `BJFAT.falx`
 - `CurrentStatus` -> `BJFAT.dqzt`
 

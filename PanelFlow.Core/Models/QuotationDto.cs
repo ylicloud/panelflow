@@ -13,6 +13,9 @@ public class QuotationDto
     public string Remark { get; set; } = string.Empty;
     public string CustomerNo { get; set; } = string.Empty;
     public string CustomerName { get; set; } = string.Empty;
+    public int? ContactId { get; set; }
+    public string ContactName { get; set; } = string.Empty;
+    public string ContactPhone { get; set; } = string.Empty;
     public decimal PlanType { get; set; }
     public int CurrentStatus { get; set; }
 }
