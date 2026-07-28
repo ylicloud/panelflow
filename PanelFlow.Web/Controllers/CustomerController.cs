@@ -6,6 +6,7 @@ using PanelFlow.Core.Services;
 using PanelFlow.Web.Extensions;
 using PanelFlow.Web.Filters;
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
 
 namespace PanelFlow.Web.Controllers;
 
@@ -15,21 +16,23 @@ public class CustomerController : Controller
     private readonly ICustomerService _customerService;
     private readonly ICustomerContactService _customerContactService;
     private readonly IQuotationService _quotationService;
+    private readonly IAuditLogService _auditLogService;
 
     public CustomerController(
         ICustomerService customerService,
         ICustomerContactService customerContactService,
-        IQuotationService quotationService)
+        IQuotationService quotationService,
+        IAuditLogService auditLogService)
     {
         _customerService = customerService;
         _customerContactService = customerContactService;
         _quotationService = quotationService;
+        _auditLogService = auditLogService;
     }
 
-    private string? GetCurrentUserName()
-    {
-        return HttpContext.Session.GetLoginUser()?.DisplayName;
-    }
+    private LoginUser? GetLoginUser() => HttpContext.Session.GetLoginUser();
+
+    private string? GetCurrentUserName() => GetLoginUser()?.DisplayName;
 
     [HttpGet]
     public async Task<IActionResult> Index(string? keyword)
@@ -68,7 +71,16 @@ public class CustomerController : Controller
             return View(model);
         }
 
-        var (success, message) = await _customerService.CreateAsync(ToDto(model), GetCurrentUserName());
+        var dto = ToDto(model);
+        var (success, message) = await _customerService.CreateAsync(dto, GetCurrentUserName());
+        await WriteAuditAsync(
+            "CreateCustomer",
+            dto.CompanyNo,
+            success,
+            success ? null : message,
+            null,
+            dto);
+
         if (!success)
         {
             ModelState.AddModelError(string.Empty, message);
@@ -133,7 +145,17 @@ public class CustomerController : Controller
             return View(await PopulateEditRelatedDataAsync(model));
         }
 
-        var (success, message) = await _customerService.UpdateAsync(ToDto(model), GetCurrentUserName());
+        var dto = ToDto(model);
+        var before = await _customerService.GetByCompanyNoAsync(model.CompanyNo);
+        var (success, message) = await _customerService.UpdateAsync(dto, GetCurrentUserName());
+        await WriteAuditAsync(
+            "UpdateCustomer",
+            dto.CompanyNo,
+            success,
+            success ? null : message,
+            before,
+            dto);
+
         if (!success)
         {
             ModelState.AddModelError(string.Empty, message);
@@ -156,7 +178,16 @@ public class CustomerController : Controller
             return RedirectToAction(nameof(Edit), new { id = model.CompanyNo });
         }
 
-        var (success, message) = await _customerContactService.CreateAsync(ToContactDto(model));
+        var dto = ToContactDto(model);
+        var (success, message) = await _customerContactService.CreateAsync(dto);
+        await WriteContactAuditAsync(
+            "CreateContact",
+            dto,
+            success,
+            success ? null : message,
+            null,
+            dto);
+
         TempData[success ? "SuccessMessage" : "ErrorMessage"] = message;
         return RedirectToAction(nameof(Edit), new { id = model.CompanyNo });
     }
@@ -171,7 +202,17 @@ public class CustomerController : Controller
             return RedirectToAction(nameof(Edit), new { id = model.CompanyNo });
         }
 
-        var (success, message) = await _customerContactService.UpdateAsync(ToContactDto(model));
+        var dto = ToContactDto(model);
+        var before = await GetContactAsync(model.CompanyNo, model.Id);
+        var (success, message) = await _customerContactService.UpdateAsync(dto);
+        await WriteContactAuditAsync(
+            "UpdateContact",
+            dto,
+            success,
+            success ? null : message,
+            before,
+            dto);
+
         TempData[success ? "SuccessMessage" : "ErrorMessage"] = message;
         return RedirectToAction(nameof(Edit), new { id = model.CompanyNo });
     }
@@ -180,7 +221,16 @@ public class CustomerController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> DeleteContact(string companyNo, int id)
     {
+        var before = await GetContactAsync(companyNo, id);
         var (success, message) = await _customerContactService.DeleteAsync(companyNo, id);
+        await WriteContactAuditAsync(
+            "DeleteContact",
+            before ?? new CustomerContactDto { CompanyNo = companyNo, Id = id },
+            success,
+            success ? null : message,
+            before,
+            null);
+
         TempData[success ? "SuccessMessage" : "ErrorMessage"] = message;
         return RedirectToAction(nameof(Edit), new { id = companyNo });
     }
@@ -192,6 +242,70 @@ public class CustomerController : Controller
         var (success, message) = await _customerContactService.SetDefaultAsync(companyNo, id);
         TempData[success ? "SuccessMessage" : "ErrorMessage"] = message;
         return RedirectToAction(nameof(Edit), new { id = companyNo });
+    }
+
+    private async Task<CustomerContactDto?> GetContactAsync(string companyNo, int id)
+    {
+        if (id <= 0)
+            return null;
+
+        var contacts = await _customerContactService.GetByCompanyNoAsync(companyNo);
+        return contacts.FirstOrDefault(x => x.Id == id);
+    }
+
+    private async Task WriteAuditAsync(
+        string actionType,
+        string entityId,
+        bool success,
+        string? error,
+        CustomerDto? before,
+        CustomerDto? after)
+    {
+        var loginUser = GetLoginUser();
+        await _auditLogService.WriteAsync(new AuditLogEntry
+        {
+            ActionType = actionType,
+            Module = "Customer",
+            EntityName = "KHYLB",
+            EntityId = entityId.Trim(),
+            UserName = loginUser?.UserName ?? string.Empty,
+            DisplayName = loginUser?.DisplayName,
+            RoleName = loginUser?.RoleName,
+            ClientIp = HttpContext.Connection.RemoteIpAddress?.ToString(),
+            UserAgent = Request.Headers.UserAgent.ToString(),
+            IsSuccess = success,
+            ErrorMessage = error,
+            BeforeData = before == null ? null : JsonSerializer.Serialize(before),
+            AfterData = after == null ? null : JsonSerializer.Serialize(after)
+        });
+    }
+
+    private async Task WriteContactAuditAsync(
+        string actionType,
+        CustomerContactDto entityRef,
+        bool success,
+        string? error,
+        CustomerContactDto? before,
+        CustomerContactDto? after)
+    {
+        var loginUser = GetLoginUser();
+        var entityId = $"{entityRef.CompanyNo.Trim()}/{entityRef.Id}";
+        await _auditLogService.WriteAsync(new AuditLogEntry
+        {
+            ActionType = actionType,
+            Module = "Customer",
+            EntityName = "KHYLB_CONTACT",
+            EntityId = entityId,
+            UserName = loginUser?.UserName ?? string.Empty,
+            DisplayName = loginUser?.DisplayName,
+            RoleName = loginUser?.RoleName,
+            ClientIp = HttpContext.Connection.RemoteIpAddress?.ToString(),
+            UserAgent = Request.Headers.UserAgent.ToString(),
+            IsSuccess = success,
+            ErrorMessage = error,
+            BeforeData = before == null ? null : JsonSerializer.Serialize(before),
+            AfterData = after == null ? null : JsonSerializer.Serialize(after)
+        });
     }
 
     private static CustomerDto ToDto(CustomerEditViewModel model)

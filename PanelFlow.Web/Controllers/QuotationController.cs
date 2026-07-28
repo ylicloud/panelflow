@@ -103,7 +103,16 @@ public class QuotationController : Controller
         }
 
         var loginUser = HttpContext.Session.GetLoginUser();
-        var (success, message) = await _quotationService.CreateAsync(ToCreateDto(model, loginUser?.UserName));
+        var dto = ToCreateDto(model, loginUser?.UserName);
+        var (success, message) = await _quotationService.CreateAsync(dto);
+        await WriteQuotationAuditAsync(
+            "CreateQuotation",
+            dto.QuotationNo,
+            success,
+            success ? null : message,
+            null,
+            afterDto: dto);
+
         if (!success)
         {
             ModelState.AddModelError(string.Empty, message);
@@ -266,11 +275,18 @@ public class QuotationController : Controller
             return;
         }
 
-        var page = await _summaryService.GetPageAsync(id ?? string.Empty, loginUserName);
+        var quotationNo = (id ?? string.Empty).Trim();
+
+        var page = await _summaryService.GetPageAsync(quotationNo, loginUserName);
         if (page is null)
         {
             Response.ContentType = "application/x-ndjson; charset=utf-8";
             await WriteSummaryStreamLineAsync(new { type = "result", success = false, message = "报价单不存在" });
+            await WriteQuotationAuditEntryAsync(
+                "RunSummary",
+                quotationNo,
+                false,
+                "报价单不存在");
             return;
         }
 
@@ -278,6 +294,11 @@ public class QuotationController : Controller
         {
             Response.ContentType = "application/x-ndjson; charset=utf-8";
             await WriteSummaryStreamLineAsync(new { type = "result", success = false, message = "当前报价单不可执行汇总操作" });
+            await WriteQuotationAuditEntryAsync(
+                "RunSummary",
+                quotationNo,
+                false,
+                "当前报价单不可执行汇总操作");
             return;
         }
 
@@ -288,10 +309,22 @@ public class QuotationController : Controller
             await WriteSummaryStreamLineAsync(new { type = "progress", message });
 
         var result = await _summaryService.RunSummaryAsync(
-            id ?? string.Empty,
+            quotationNo,
             ignoreEmptyComponentWarning,
             Report,
             HttpContext.RequestAborted);
+
+        await WriteQuotationAuditEntryAsync(
+            "RunSummary",
+            quotationNo,
+            result.Success,
+            result.Success ? null : result.Message,
+            null,
+            new
+            {
+                stage = result.Stage,
+                ignoreEmptyComponentWarning
+            });
 
         await WriteSummaryStreamLineAsync(new
         {
@@ -484,6 +517,14 @@ public class QuotationController : Controller
             return RedirectToAction(nameof(Index));
         }
 
+        await WriteQuotationAuditEntryAsync(
+            "OpenImportComponents",
+            viewModel.QuotationNo,
+            true,
+            null,
+            null,
+            new { section = PriceSection.ImportComponents });
+
         ViewData["Title"] = "报价";
         ViewData["BreadcrumbTitle"] = "报价";
         return View(viewModel);
@@ -498,6 +539,14 @@ public class QuotationController : Controller
             TempData["ErrorMessage"] = "报价单不存在";
             return RedirectToAction(nameof(Index));
         }
+
+        await WriteQuotationAuditEntryAsync(
+            "OpenFillPrice",
+            viewModel.QuotationNo,
+            true,
+            null,
+            null,
+            new { section = PriceSection.FillPrice });
 
         ViewData["Title"] = "报价";
         ViewData["BreadcrumbTitle"] = "报价";
@@ -1787,6 +1836,19 @@ WHERE fabh = {quotationNo}
                 }
             }
 
+            await WriteQuotationAuditEntryAsync(
+                "UploadImportExcel",
+                quotationNo,
+                true,
+                null,
+                null,
+                new
+                {
+                    fileName = file.FileName,
+                    rowCount = rows.Count,
+                    reachedLimit = rows.Count >= 5000
+                });
+
             return Json(new
             {
                 success = true,
@@ -1798,6 +1860,13 @@ WHERE fabh = {quotationNo}
         catch (Exception ex)
         {
             _logger.LogError(ex, "Excel 解析失败 fabh={fabh}", id);
+            await WriteQuotationAuditEntryAsync(
+                "UploadImportExcel",
+                quotationNo,
+                false,
+                ex.Message,
+                null,
+                new { fileName = file.FileName });
             return Json(new { success = false, message = $"Excel 读取失败：{ex.Message}" });
         }
     }
@@ -2300,6 +2369,20 @@ VALUES
             var doneMessage = isAppend
                 ? $"追加保存成功：本次新增 {unitCount} 个单元，{componentCount} 个元件。"
                 : $"保存成功：共 {unitCount} 个单元，{componentCount} 个元件。";
+            await WriteQuotationAuditEntryAsync(
+                "SaveImportPlan",
+                fabh,
+                true,
+                null,
+                null,
+                new
+                {
+                    saveMode = isAppend ? "append" : "overwrite",
+                    unitCount,
+                    componentCount,
+                    totalRows = rowsToInsert.Count,
+                    tableRowCount = tableRows.Count
+                });
             await EmitAsync(new
             {
                 type = "done",
@@ -2314,12 +2397,26 @@ VALUES
         catch (InvalidOperationException ex)
         {
             await tx.RollbackAsync();
+            await WriteQuotationAuditEntryAsync(
+                "SaveImportPlan",
+                fabh,
+                false,
+                ex.Message,
+                null,
+                new { saveMode = isAppend ? "append" : "overwrite" });
             await EmitAsync(new { type = "error", success = false, message = ex.Message });
         }
         catch (Exception ex)
         {
             await tx.RollbackAsync();
             _logger.LogError(ex, "保存方案失败。fabh={Fabh}, user={User}", fabh, loginUserName);
+            await WriteQuotationAuditEntryAsync(
+                "SaveImportPlan",
+                fabh,
+                false,
+                ex.Message,
+                null,
+                new { saveMode = isAppend ? "append" : "overwrite" });
             await EmitAsync(new
             {
                 type = "error",
@@ -2988,7 +3085,16 @@ WHERE fabh = {fabh}
             return RedirectToAction(nameof(Index));
         }
 
-        var (success, message) = await _quotationService.UpdateAsync(ToEditDto(model, before), userName);
+        var dto = ToEditDto(model, before);
+        var (success, message) = await _quotationService.UpdateAsync(dto, userName);
+        await WriteQuotationAuditAsync(
+            "UpdateQuotation",
+            dto.QuotationNo,
+            success,
+            success ? null : message,
+            before,
+            afterDto: dto);
+
         if (!success)
         {
             ModelState.AddModelError(string.Empty, message);
@@ -3036,8 +3142,17 @@ WHERE fabh = {fabh}
     public async Task<IActionResult> Delete(string id)
     {
         var loginUser = HttpContext.Session.GetLoginUser();
+        var quotationNo = (id ?? string.Empty).Trim();
+        var before = await _quotationService.GetByQuotationNoAsync(quotationNo);
         var (success, message) = await _quotationService.DeleteAsync(id, loginUser?.UserName ?? string.Empty);
-        TempData[success ? "SuccessMessage" : "ErrorMessage"] = success ? $"报价单 {id.Trim()} 已删除" : message;
+        await WriteQuotationAuditAsync(
+            "DeleteQuotation",
+            quotationNo,
+            success,
+            success ? null : message,
+            before);
+
+        TempData[success ? "SuccessMessage" : "ErrorMessage"] = success ? $"报价单 {quotationNo} 已删除" : message;
         return RedirectToAction(nameof(Index));
     }
 
@@ -3062,6 +3177,9 @@ WHERE fabh = {fabh}
             return RedirectToAction(nameof(Index));
         }
 
+        var sourceFabh = request.SourceFabh.Trim();
+        var sourceBefore = await _quotationService.GetByQuotationNoAsync(sourceFabh);
+
         try
         {
             var (success, message, newFabh) = await _quotationService.CloneAsync(
@@ -3071,6 +3189,18 @@ WHERE fabh = {fabh}
                 request.CustomerNo,
                 request.Remark,
                 userName);
+
+            var afterDto = success && !string.IsNullOrWhiteSpace(newFabh)
+                ? await _quotationService.GetByQuotationNoAsync(newFabh)
+                : null;
+            await WriteQuotationAuditAsync(
+                "CloneQuotation",
+                sourceFabh,
+                success,
+                success ? null : message,
+                sourceBefore,
+                newFabh: success ? newFabh : null,
+                afterDto: afterDto);
 
             TempData[success ? "SuccessMessage" : "ErrorMessage"] = message;
             if (success && !string.IsNullOrWhiteSpace(newFabh))
@@ -3082,6 +3212,19 @@ WHERE fabh = {fabh}
         {
             _logger.LogError(ex, "复制报价单失败。source={Source}, new={New}, user={User}",
                 request.SourceFabh, request.NewFabh, userName);
+            await WriteQuotationAuditEntryAsync(
+                "CloneQuotation",
+                sourceFabh,
+                false,
+                ex.Message,
+                sourceBefore == null ? null : BuildQuotationAuditPayload(sourceBefore),
+                new
+                {
+                    attemptedNewFabh = (request.NewFabh ?? string.Empty).Trim(),
+                    newName = request.NewName,
+                    customerNo = request.CustomerNo,
+                    remark = request.Remark
+                });
             TempData["ErrorMessage"] = $"复制报价单失败：{ex.Message}";
         }
 
@@ -3103,7 +3246,8 @@ WHERE fabh = {fabh}
         if (file == null || file.Length <= 0)
             return Json(new { success = false, message = "请选择 Excel 文件" });
 
-        var ext = Path.GetExtension(file.FileName);
+        var fileName = file.FileName;
+        var ext = Path.GetExtension(fileName);
         if (!string.Equals(ext, ".xlsx", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(ext, ".xls", StringComparison.OrdinalIgnoreCase))
         {
@@ -3116,16 +3260,32 @@ WHERE fabh = {fabh}
             using var workbook = WorkbookFactory.Create(stream);
             var sheet = workbook.NumberOfSheets > 0 ? workbook.GetSheetAt(0) : null;
             if (sheet == null)
+            {
+                await WriteMergeExcelAuditAsync(
+                    "MergeExcelFile",
+                    fileName,
+                    false,
+                    "Excel 中没有可读取的工作表",
+                    new { fileName, startSeqNo });
                 return Json(new { success = false, message = "Excel 中没有可读取的工作表" });
+            }
 
             // 使用 Excel 文件名（去除扩展名）作为单元号
-            var unitName = Path.GetFileNameWithoutExtension(file.FileName) ?? "未知";
+            var unitName = Path.GetFileNameWithoutExtension(fileName) ?? "未知";
             var formatter = new DataFormatter();
             var evaluator = workbook.GetCreationHelper().CreateFormulaEvaluator();
 
             var headerRow = sheet.GetRow(sheet.FirstRowNum);
             if (headerRow == null)
+            {
+                await WriteMergeExcelAuditAsync(
+                    "MergeExcelFile",
+                    fileName,
+                    false,
+                    "Excel 标题行无效",
+                    new { fileName, startSeqNo, unitName });
                 return Json(new { success = false, message = "Excel 标题行无效" });
+            }
 
             var colNameIndex = -1;
             var colSpecIndex = -1;
@@ -3162,11 +3322,18 @@ WHERE fabh = {fabh}
             // 必须包含全部 5 个字段，否则忽略该文件
             if (colNameIndex < 0 || colSpecIndex < 0 || colQtyIndex < 0 || colVendorIndex < 0 || colRemarkIndex < 0)
             {
+                const string ignoredMessage = "Excel 缺少必需列（名称/型号规格/数量/厂商/备注），已忽略";
+                await WriteMergeExcelAuditAsync(
+                    "MergeExcelFile",
+                    fileName,
+                    false,
+                    ignoredMessage,
+                    new { fileName, startSeqNo, unitName, ignored = true });
                 return Json(new
                 {
                     success = false,
                     ignored = true,
-                    message = "Excel 缺少必需列（名称/型号规格/数量/厂商/备注），已忽略"
+                    message = ignoredMessage
                 });
             }
 
@@ -3229,18 +3396,40 @@ WHERE fabh = {fabh}
                     break;
             }
 
+            var reachedLimit = rows.Count >= 5000;
+            await WriteMergeExcelAuditAsync(
+                "MergeExcelFile",
+                fileName,
+                true,
+                null,
+                new
+                {
+                    fileName,
+                    unitName,
+                    startSeqNo,
+                    rowCount = rows.Count,
+                    lastSeqNo = seqNo,
+                    reachedLimit
+                });
+
             return Json(new
             {
                 success = true,
                 rows,
                 rowCount = rows.Count,
                 lastSeqNo = seqNo,
-                reachedLimit = rows.Count >= 5000
+                reachedLimit
             });
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "读取合并Excel失败。FileName={FileName}", file.FileName);
+            _logger.LogError(ex, "读取合并Excel失败。FileName={FileName}", fileName);
+            await WriteMergeExcelAuditAsync(
+                "MergeExcelFile",
+                fileName,
+                false,
+                ex.Message,
+                new { fileName, startSeqNo });
             return Json(new { success = false, message = $"Excel 读取失败：{ex.Message}" });
         }
     }
@@ -3303,7 +3492,15 @@ WHERE fabh = {fabh}
 
             var totalSheets = workbook.NumberOfSheets;
             if (totalSheets == 0)
+            {
+                await WriteMergeExcelAuditAsync(
+                    "MergeExcelMultiSheet",
+                    file.FileName,
+                    false,
+                    "文件无法读取或不包含任何 Sheet",
+                    new { fileName = file.FileName, startSeqNo });
                 return Json(new { success = false, message = "文件无法读取或不包含任何 Sheet" });
+            }
 
             var rows = new List<List<string>>();
             var seqNo = startSeqNo;
@@ -3455,6 +3652,25 @@ WHERE fabh = {fabh}
 
             await Task.CompletedTask;
 
+            await WriteMergeExcelAuditAsync(
+                "MergeExcelMultiSheet",
+                file.FileName,
+                true,
+                null,
+                new
+                {
+                    fileName = file.FileName,
+                    startSeqNo,
+                    rowCount = rows.Count,
+                    lastSeqNo = seqNo,
+                    reachedLimit,
+                    totalSheets,
+                    importedSheets,
+                    ignoredSheets,
+                    ignoredSheetNames,
+                    ignoredSheetReasons
+                });
+
             return Json(new
             {
                 success = true,
@@ -3472,6 +3688,12 @@ WHERE fabh = {fabh}
         catch (Exception ex)
         {
             _logger.LogError(ex, "多Sheet合并解析失败。FileName={FileName}", file.FileName);
+            await WriteMergeExcelAuditAsync(
+                "MergeExcelMultiSheet",
+                file.FileName,
+                false,
+                ex.Message,
+                new { fileName = file.FileName, startSeqNo });
             return Json(new { success = false, message = "Excel 解析失败，请检查文件格式" });
         }
     }
@@ -3645,36 +3867,54 @@ WHERE fabh = {fabh}
         model.RenameFabhBlockedReason = canRename ? null : message;
     }
 
-    private async Task WriteQuotationAuditAsync(
+    private static object BuildQuotationAuditPayload(QuotationDto dto, string? attemptNewFabh = null)
+    {
+        return new
+        {
+            fabh = dto.QuotationNo,
+            quotationName = dto.QuotationName,
+            dqzt = dto.CurrentStatus,
+            fasj = dto.CreatedAt,
+            khbh = dto.CustomerNo,
+            contactId = dto.ContactId,
+            bjr = dto.Quoter,
+            bz = dto.Remark,
+            attemptNewFabh
+        };
+    }
+
+    private Task WriteMergeExcelAuditAsync(
         string actionType,
         string entityId,
         bool success,
         string? errorMessage,
-        QuotationDto? before,
-        string? newFabh = null,
-        IReadOnlyDictionary<string, int>? affectedRows = null,
-        string? attemptedNewFabh = null)
+        object? afterData)
+    {
+        return WriteQuotationAuditEntryAsync(
+            actionType,
+            string.IsNullOrWhiteSpace(entityId) ? "MergedExcel" : entityId.Trim(),
+            success,
+            errorMessage,
+            null,
+            afterData,
+            entityName: "MergedExcel");
+    }
+
+    private async Task WriteQuotationAuditEntryAsync(
+        string actionType,
+        string entityId,
+        bool success,
+        string? errorMessage = null,
+        object? beforeData = null,
+        object? afterData = null,
+        string entityName = "BJFAT")
     {
         var loginUser = HttpContext.Session.GetLoginUser();
-        object? beforePayload = before == null
-            ? null
-            : new
-            {
-                fabh = before.QuotationNo,
-                quotationName = before.QuotationName,
-                dqzt = before.CurrentStatus,
-                fasj = before.CreatedAt,
-                attemptNewFabh = attemptedNewFabh
-            };
-        object? afterPayload = success && !string.IsNullOrWhiteSpace(newFabh)
-            ? new { fabh = newFabh, affectedRows }
-            : null;
-
         await _auditLogService.WriteAsync(new AuditLogEntry
         {
             ActionType = actionType,
             Module = "Quotation",
-            EntityName = "BJFAT",
+            EntityName = entityName,
             EntityId = entityId.Trim(),
             UserName = loginUser?.UserName ?? string.Empty,
             DisplayName = loginUser?.DisplayName,
@@ -3683,9 +3923,38 @@ WHERE fabh = {fabh}
             UserAgent = Request.Headers.UserAgent.ToString(),
             IsSuccess = success,
             ErrorMessage = errorMessage,
-            BeforeData = beforePayload == null ? null : JsonSerializer.Serialize(beforePayload),
-            AfterData = afterPayload == null ? null : JsonSerializer.Serialize(afterPayload)
+            BeforeData = beforeData == null ? null : JsonSerializer.Serialize(beforeData),
+            AfterData = afterData == null ? null : JsonSerializer.Serialize(afterData)
         });
+    }
+
+    private async Task WriteQuotationAuditAsync(
+        string actionType,
+        string entityId,
+        bool success,
+        string? errorMessage,
+        QuotationDto? before,
+        string? newFabh = null,
+        IReadOnlyDictionary<string, int>? affectedRows = null,
+        string? attemptedNewFabh = null,
+        QuotationDto? afterDto = null)
+    {
+        object? beforePayload = before == null
+            ? null
+            : BuildQuotationAuditPayload(before, attemptedNewFabh);
+        object? afterPayload = success && !string.IsNullOrWhiteSpace(newFabh)
+            ? new { fabh = newFabh, affectedRows }
+            : afterDto == null
+                ? null
+                : BuildQuotationAuditPayload(afterDto);
+
+        await WriteQuotationAuditEntryAsync(
+            actionType,
+            entityId,
+            success,
+            errorMessage,
+            beforePayload,
+            afterPayload);
     }
 
 }
