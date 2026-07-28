@@ -37,7 +37,7 @@ $ErrorActionPreference = "Stop"
 # ---------- 可按环境修改 ----------
 $ProdHost     = "192.168.8.3"
 $TestHost     = "192.168.8.7"
-$SshUser      = "root"
+$SshUser      = "sunny"
 $DbName       = "DKZX_MIS_MSSQL"
 $ProdBakDir   = "/var/opt/mssql/backup/full"
 $TestStageDir = "/var/opt/mssql/backup/from-prod"
@@ -109,7 +109,7 @@ if (-not $Force) {
 # 2) 准备测试库落盘目录
 Write-Host "[2/5] 准备测试库接收目录..."
 Invoke-Remote -HostName $TestHost -RemoteCommand `
-    "mkdir -p `"$TestStageDir`" && chmod 755 `"$TestStageDir`""
+    "sudo mkdir -p `"$TestStageDir`" && sudo chmod 755 `"$TestStageDir`""
 
 # 3) 经本机中转拷贝（不依赖正式库↔测试库直连 SSH）
 Write-Host "[3/5] 拷贝备份到测试库（经本机中转，文件较大时请耐心等待）..."
@@ -123,7 +123,7 @@ if ($LASTEXITCODE -ne 0) {
 # 4) 权限交给 mssql，便于 SQL Server 读取
 Write-Host "[4/5] 设置备份文件属主为 mssql..."
 Invoke-Remote -HostName $TestHost -RemoteCommand `
-    "chown mssql:mssql `"$TestBakPath`" && chmod 640 `"$TestBakPath`" && ls -lh `"$TestBakPath`""
+    "sudo chown mssql:mssql `"$TestBakPath`" && sudo chmod 640 `"$TestBakPath`" && ls -lh `"$TestBakPath`""
 
 # 5) 在测试库执行还原（单引号 here-string，避免 PowerShell 误展开）
 Write-Host "[5/5] 在测试库执行 RESTORE..."
