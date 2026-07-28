@@ -2549,6 +2549,7 @@
     const hotAdditionalContainer = document.getElementById("hot-additional-container");
     const hotAttrContainer = document.getElementById("hot-attr-container");
     const batchFillBtn = document.getElementById("batch-fill-btn");
+    const syncHousingSpecBtn = document.getElementById("sync-housing-spec-btn");
     const attrNodeLabelEl = document.getElementById("attr-node-label");
     const attrNodeTotalEl = document.getElementById("attr-node-total");
     const viewCabinetBtn = document.getElementById("view-cabinet-btn");
@@ -2973,13 +2974,18 @@
             if (attrNodeLabelEl) attrNodeLabelEl.textContent = attrName || `属性 ${xlx}`;
             updateAttrTotal();
             if (batchFillBtn) batchFillBtn.classList.remove("d-none");
+            // 仅「壳体」(x_lx=13) 显示同步尺寸按钮
+            if (syncHousingSpecBtn) {
+                syncHousingSpecBtn.classList.toggle("d-none", xlx !== 13 && attrName !== "壳体");
+            }
         } catch (e) {
             if (attrNodeLabelEl) attrNodeLabelEl.textContent = "加载失败";
+            if (syncHousingSpecBtn) syncHousingSpecBtn.classList.add("d-none");
         }
     };
 
-    const saveAttrItems = async () => {
-        if (!saveLeafItemsUrl || !hotAttr) return;
+    const saveAttrItems = async ({ throwOnError = false } = {}) => {
+        if (!saveLeafItemsUrl || !hotAttr) return true;
         const attrQuotationNo = hotAttrContainer?.dataset.quotationNo || leafQuotationNo;
         const items = hotAttr.getSourceData()
             .filter(row => row && !row.isPlaceholder && row.x_bm)
@@ -2993,10 +2999,10 @@
                 vendor: row.x_sccj || null
             }));
 
-        if (items.length === 0) return;
+        if (items.length === 0) return true;
         const token = getAntiForgeryToken();
         try {
-            await fetch(saveLeafItemsUrl, {
+            const response = await fetch(saveLeafItemsUrl, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
@@ -3004,7 +3010,15 @@
                 },
                 body: JSON.stringify({ quotationNo: attrQuotationNo, items })
             });
-        } catch (_) { /* 静默失败 */ }
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok || payload.success === false) {
+                throw new Error(payload.message || "保存属性数据失败");
+            }
+            return true;
+        } catch (err) {
+            if (throwOnError) throw err;
+            return false;
+        }
     };
 
     const updateAttrTotal = () => {
@@ -3064,6 +3078,47 @@
             if (infoBarEl) {
                 infoBarEl.textContent = `已批量填写 ${filledCount} 行`;
                 infoBarEl.className = "alert alert-success py-2 px-3 small mb-2";
+            }
+        });
+    }
+
+    // ── 同步壳体尺寸 → 柜体元件规格 ──
+    if (syncHousingSpecBtn) {
+        syncHousingSpecBtn.addEventListener("click", async () => {
+            const syncUrl = (syncHousingSpecBtn.dataset.syncUrl || "").trim();
+            const quotationNo = (hotAttrContainer?.dataset.quotationNo || leafQuotationNo || "").trim();
+            if (!syncUrl || !quotationNo) {
+                setMessage("同步接口未配置", true);
+                return;
+            }
+            if (!confirm("将把各控制柜「壳体」的规格型号、单位、厂家写入该柜下「柜体」元件；柜体单价保持为 0（避免与壳体重复计价）。是否继续？")) {
+                return;
+            }
+
+            syncHousingSpecBtn.disabled = true;
+            try {
+                // 先落库当前壳体表格，避免未保存的规格被漏同步
+                clearTimeout(attrSaveTimer);
+                await saveAttrItems({ throwOnError: true });
+
+                const token = getAntiForgeryToken();
+                const response = await fetch(syncUrl, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        ...(token ? { RequestVerificationToken: token } : {})
+                    },
+                    body: JSON.stringify({ quotationNo })
+                });
+                const payload = await response.json().catch(() => ({}));
+                if (!response.ok || !payload.success) {
+                    throw new Error(payload.message || "同步壳体尺寸失败");
+                }
+                setMessage(payload.message || "同步完成", false);
+            } catch (error) {
+                setMessage(error instanceof Error ? error.message : "同步壳体尺寸失败", true);
+            } finally {
+                syncHousingSpecBtn.disabled = false;
             }
         });
     }

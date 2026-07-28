@@ -414,6 +414,11 @@ else
                     <span id="attr-node-total" class="fw-bold text-secondary">¥0.00</span>
                     @if (Model.CanEdit && !isReadOnly)
                     {
+                        <button id="sync-housing-spec-btn" type="button" class="btn btn-sm btn-outline-primary d-none"
+                                title="将各控制柜壳体的规格/单位/厂家同步到该柜「柜体」元件；单价保持为 0，避免重复计价"
+                                data-sync-url="@Url.Action("SyncHousingSpecToCabinetBody", "Quotation")">
+                            <i class="bi bi-arrow-left-right me-1"></i>同步壳体尺寸
+                        </button>
                         <button id="batch-fill-btn" type="button" class="btn btn-sm btn-outline-success d-none"
                                 title="以首个有规格且单价>0的行为模板，批量填充所有空行">
                             <i class="bi bi-arrow-down-circle me-1"></i>批量填写

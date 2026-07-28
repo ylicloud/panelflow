@@ -942,6 +942,129 @@ WHERE fabh = {quotationNo}
         }
     }
 
+    /// <summary>
+    /// 将各控制柜「壳体」(Level2, x_lx=13) 的规格/单位/厂家同步到该柜下名称为「柜体」的 Level3 元件
+    /// （12 位 x_bm，前 4 位=柜码）。不同步单价，并将柜体单价相关字段置 0，避免与壳体重复计价。
+    /// </summary>
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> SyncHousingSpecToCabinetBody([FromBody] SyncHousingSpecRequest? request)
+    {
+        var quotationNo = (request?.QuotationNo ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(quotationNo))
+            return BadRequest(new { success = false, message = "报价单编号不能为空" });
+
+        var loginUser = HttpContext.Session.GetLoginUser();
+        if (loginUser == null)
+            return Unauthorized(new { success = false, message = "请先登录" });
+
+        var dto = await _quotationService.GetByQuotationNoAsync(quotationNo);
+        if (dto == null)
+            return BadRequest(new { success = false, message = "报价单不存在" });
+        if (dto.CurrentStatus == 10)
+            return BadRequest(new { success = false, message = "已成立的报价单不允许修改" });
+
+        var loginUserName = (loginUser.UserName ?? string.Empty).Trim();
+        var loginRole = (loginUser.RoleName ?? string.Empty).Trim();
+        var isAdmin = string.Equals(loginRole, RoleNames.Admin, StringComparison.OrdinalIgnoreCase);
+        var owner = (dto.Quoter ?? string.Empty).Trim();
+        if (!isAdmin && !string.Equals(owner, loginUserName, StringComparison.OrdinalIgnoreCase))
+            return StatusCode(403, new { success = false, message = "无权修改此报价单" });
+
+        const int housingXlx = 13;
+        const string cabinetBodyName = "柜体";
+
+        var rows = await _db.BjbItems
+            .AsNoTracking()
+            .Where(x => x.fabh == quotationNo)
+            .Select(x => new
+            {
+                Code = (x.x_bm ?? string.Empty).Trim(),
+                Name = (x.x_mc ?? string.Empty).Trim(),
+                Spec = (x.x_ggxh ?? string.Empty).Trim(),
+                Unit = (x.x_dw ?? string.Empty).Trim(),
+                Vendor = (x.x_sccj ?? string.Empty).Trim(),
+                Lx = x.x_lx
+            })
+            .ToListAsync();
+
+        var housings = rows
+            .Where(x => x.Code.Length == 8 && x.Lx == housingXlx && !string.IsNullOrWhiteSpace(x.Spec))
+            .ToList();
+
+        if (housings.Count == 0)
+            return Ok(new { success = true, updated = 0, skippedNoSpec = 0, skippedNoBody = 0, message = "没有已填写规格型号的壳体行" });
+
+        var cabinetBodies = rows
+            .Where(x => x.Code.Length == 12
+                        && string.Equals(x.Name, cabinetBodyName, StringComparison.Ordinal))
+            .ToList();
+
+        var skippedNoBody = 0;
+        var updated = 0;
+
+        await using var tx = await _db.Database.BeginTransactionAsync();
+        try
+        {
+            foreach (var housing in housings)
+            {
+                var cabinetCode = housing.Code[..4];
+                var targets = cabinetBodies
+                    .Where(b => b.Code.StartsWith(cabinetCode, StringComparison.Ordinal))
+                    .ToList();
+
+                if (targets.Count == 0)
+                {
+                    skippedNoBody++;
+                    continue;
+                }
+
+                // BJB 历史列为 NOT NULL char；空值写空格
+                var spec = string.IsNullOrWhiteSpace(housing.Spec) ? " " : housing.Spec.Trim();
+                var unit = string.IsNullOrWhiteSpace(housing.Unit) ? " " : housing.Unit.Trim();
+                var vendor = string.IsNullOrWhiteSpace(housing.Vendor) ? " " : housing.Vendor.Trim();
+                var wzdh = SpecNormalizer.Normalize(spec);
+
+                foreach (var body in targets)
+                {
+                    var affected = await _db.Database.ExecuteSqlInterpolatedAsync($@"
+UPDATE BJB SET
+    x_ggxh   = {spec},
+    x_dw     = {unit},
+    x_sccj   = {vendor},
+    x_wzdh   = {wzdh},
+    x_bj_dj  = 0,
+    x_bjb_dj = 0,
+    x_bjb_bj = 0,
+    x_dj     = 0
+WHERE fabh = {quotationNo}
+  AND LTRIM(RTRIM(x_bm)) = {body.Code}");
+                    if (affected > 0)
+                        updated += affected;
+                }
+            }
+
+            await tx.CommitAsync();
+            return Ok(new
+            {
+                success = true,
+                updated,
+                skippedNoBody,
+                message = updated > 0
+                    ? $"已同步 {updated} 处「柜体」规格/单位/厂家（单价保持为 0）" + (skippedNoBody > 0 ? $"；{skippedNoBody} 个柜无「柜体」元件，已跳过" : "")
+                    : skippedNoBody > 0
+                        ? $"未更新：{skippedNoBody} 个有壳体规格的控制柜下未找到「柜体」元件"
+                        : "无需更新"
+            });
+        }
+        catch (Exception ex)
+        {
+            await tx.RollbackAsync();
+            _logger.LogError(ex, "SyncHousingSpecToCabinetBody 失败。quotationNo={QuotationNo}", quotationNo);
+            return StatusCode(500, new { success = false, message = $"同步失败：{ex.Message}" });
+        }
+    }
+
     [HttpGet]
     public async Task<IActionResult> GetCabinetComponents(string id, string unitCode)
     {
@@ -4099,6 +4222,11 @@ public class SaveLeafItemFieldsRequest
 {
     public string QuotationNo { get; set; } = string.Empty;
     public List<LeafItemUpdateRow> Items { get; set; } = [];
+}
+
+public class SyncHousingSpecRequest
+{
+    public string QuotationNo { get; set; } = string.Empty;
 }
 
 public class LeafItemUpdateRow
