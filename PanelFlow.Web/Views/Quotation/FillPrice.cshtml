@@ -14,8 +14,6 @@
     var additionalItemsUrl = Url.Action("GetCabinetAdditionalItems", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty;
     var attributeItemsUrl = Url.Action("GetAttributeItems", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty;
     var saveLeafItemsUrl = isReadOnly ? string.Empty : (Url.Action("SaveLeafItemFields", "Quotation") ?? string.Empty);
-    var cabinetQrLinkUrl = Url.Action("GetCabinetQrLink", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty;
-    var cabinetQrImageUrl = Url.Action("GetCabinetQrImage", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty;
 }
 <link rel="stylesheet" href="~/lib/handsontable/handsontable.full.min.css" />
 <style>
@@ -181,13 +179,6 @@
             <a href="@Url.Action("Summary", new { id = Model.QuotationNo })" class="btn btn-sm btn-outline-warning">
                 <i class="bi bi-calculator me-1"></i>正式汇总
             </a>
-            <button id="cabinet-qr-btn" type="button" class="btn btn-sm btn-outline-primary"
-                    data-qr-link-url="@cabinetQrLinkUrl"
-                    data-qr-image-url="@cabinetQrImageUrl"
-                    data-quotation-no="@Model.QuotationNo"
-                    title="为当前选中的控制柜生成扫码短链">
-                <i class="bi bi-qr-code me-1"></i>柜码
-            </button>
             <a href="@Url.Action("Index")" class="btn btn-sm btn-outline-secondary">返回列表</a>
         </div>
     </div>
@@ -479,40 +470,6 @@ else
     <div class="drawer-footer">
         <span id="component-usage-summary">共 0 个控制柜</span>
         <span class="ms-2 text-muted">提示：点击任意一条可跳转到对应控制柜</span>
-    </div>
-</div>
-
-<div class="modal fade" id="cabinet-qr-modal" tabindex="-1" aria-labelledby="cabinet-qr-modal-label" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title" id="cabinet-qr-modal-label">
-                    <i class="bi bi-qr-code me-1"></i>控制柜扫码短链
-                </h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
-            </div>
-            <div class="modal-body text-center">
-                <p id="cabinet-qr-modal-subtitle" class="small text-muted mb-3">请先选择控制柜</p>
-                <div id="cabinet-qr-modal-loading" class="py-4 text-muted d-none">正在生成…</div>
-                <div id="cabinet-qr-modal-content" class="d-none">
-                    <img id="cabinet-qr-modal-image" class="img-fluid border rounded mb-3" alt="控制柜二维码" width="240" height="240" />
-                    <div class="input-group input-group-sm mb-2">
-                        <input id="cabinet-qr-modal-url" class="form-control" type="text" readonly />
-                        <button id="cabinet-qr-copy-btn" type="button" class="btn btn-outline-secondary">复制</button>
-                    </div>
-                    <div class="d-flex flex-wrap justify-content-center gap-2">
-                        <a id="cabinet-qr-open-btn" class="btn btn-sm btn-primary" href="#" target="_blank" rel="noopener">
-                            <i class="bi bi-box-arrow-up-right me-1"></i>打开链接
-                        </a>
-                        <a id="cabinet-qr-download-btn" class="btn btn-sm btn-outline-primary" href="#" download="cabinet-qr.png">
-                            <i class="bi bi-download me-1"></i>下载二维码
-                        </a>
-                    </div>
-                    <p class="small text-muted mt-3 mb-0">贴柜后可用手机相机扫码；未登录看公开信息，登录后看授权信息。</p>
-                </div>
-                <div id="cabinet-qr-modal-error" class="alert alert-danger py-2 small d-none mb-0"></div>
-            </div>
-        </div>
     </div>
 </div>
 

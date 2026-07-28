@@ -50,7 +50,6 @@ builder.Services.AddScoped<IPriceHistoryService, PriceHistoryService>();
 builder.Services.AddScoped<IPriceQueryService, PriceQueryService>();
 builder.Services.AddScoped<IPurchaseService, PurchaseService>();
 builder.Services.AddScoped<IQuotationSummaryService, QuotationSummaryService>();
-builder.Services.AddScoped<ICabinetQrService, CabinetQrService>();
 builder.Services.AddSingleton<IPermissionService, PermissionService>();
 
 // ===== Session =====
@@ -98,11 +97,6 @@ app.UseSession();
 app.UseAuthorization();
 
 app.MapStaticAssets();
-
-app.MapControllerRoute(
-    name: "cabinet-qr",
-    pattern: "c/{token}",
-    defaults: new { controller = "Cabinet", action = "Index" });
 
 app.MapControllerRoute(
     name: "default",

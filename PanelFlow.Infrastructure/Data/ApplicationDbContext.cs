@@ -29,7 +29,6 @@ public class ApplicationDbContext : DbContext
     public DbSet<BjhzbCategoryItem> BjhzbCategoryItems { get; set; }
     public DbSet<BjdBzbItem> BjdBzbItems { get; set; }
     public DbSet<BjdWybItem> BjdWybItems { get; set; }
-    public DbSet<CabinetQrLink> CabinetQrLinks { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -403,23 +402,6 @@ public class ApplicationDbContext : DbContext
             entity.Property(e => e.XH).HasColumnName("XH");
             entity.Property(e => e.MC).HasColumnName("MC").HasColumnType("char(50)");
             entity.Property(e => e.DJ).HasColumnName("DJ").HasColumnType("decimal(18,2)");
-        });
-
-        modelBuilder.Entity<CabinetQrLink>(entity =>
-        {
-            entity.ToTable("CABINET_QR_LINK");
-            entity.HasKey(e => e.Id);
-            entity.Property(e => e.Id).HasColumnName("Id").ValueGeneratedOnAdd();
-            entity.Property(e => e.Token).HasColumnName("Token").HasColumnType("varchar(16)").IsRequired();
-            entity.Property(e => e.Fabh).HasColumnName("Fabh").HasColumnType("char(20)").IsRequired();
-            entity.Property(e => e.UnitCode).HasColumnName("UnitCode").HasColumnType("char(4)").IsRequired();
-            entity.Property(e => e.IsActive).HasColumnName("IsActive");
-            entity.Property(e => e.CreatedAt).HasColumnName("CreatedAt").HasColumnType("datetime");
-            entity.Property(e => e.CreatedBy).HasColumnName("CreatedBy").HasColumnType("nvarchar(50)");
-            entity.HasIndex(e => e.Token).IsUnique();
-            entity.HasIndex(e => new { e.Fabh, e.UnitCode })
-                .IsUnique()
-                .HasFilter("[IsActive] = 1");
         });
     }
 }
