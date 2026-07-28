@@ -650,35 +650,50 @@
     const defaultSuggestedFileName = () =>
         `合并元件表_${new Date().toISOString().slice(0, 10)}.xlsx`;
 
-    /** 触发浏览器下载（可先改文件名）。@returns {"fallback"|"cancelled"} */
-    const fallbackDownload = (blob, suggestedName) => {
-        let name = window.prompt("请输入导出文件名：", suggestedName);
-        if (name === null) {
-            return "cancelled";
+    /**
+     * 是否可用 File System Access「另存为」（Chrome/Edge + HTTPS/localhost，且非 iframe）。
+     * 失败时勿用 prompt 打断，否则会冲掉浏览器原生“询问每个文件的保存位置”。
+     */
+    const canUseSaveFilePicker = () => {
+        if (typeof window.showSaveFilePicker !== "function") {
+            return false;
         }
-        name = name.trim() || suggestedName;
-        if (!/\.xlsx$/i.test(name)) {
-            name = `${name}.xlsx`;
+        if (window.isSecureContext === false) {
+            return false;
         }
+        try {
+            return window.self === window.top;
+        } catch {
+            return false;
+        }
+    };
+
+    /** 浏览器下载回退（不弹 prompt，保留原生另存为询问）。 */
+    const triggerBrowserDownload = (blob, fileName) => {
         const downloadUrl = window.URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = downloadUrl;
-        a.download = name;
+        a.download = fileName;
+        a.style.display = "none";
         document.body.appendChild(a);
         a.click();
         a.remove();
         window.URL.revokeObjectURL(downloadUrl);
-        return "fallback";
     };
 
-    /** 先选路径再写入；不支持 API 时返回 null。取消返回 "cancelled"。 */
+    /**
+     * 先选路径再写入；不支持时返回 null；用户取消返回 "cancelled"。
+     * 必须在用户点击手势内同步发起，不可放在 await fetch 之后。
+     */
     const pickSaveHandle = async (suggestedName) => {
-        if (typeof window.showSaveFilePicker !== "function") {
+        if (!canUseSaveFilePicker()) {
             return null;
         }
         try {
             return await window.showSaveFilePicker({
                 suggestedName,
+                id: "panelflow-merge-excel-export",
+                startIn: "documents",
                 types: [{
                     description: "Excel 工作簿",
                     accept: {
@@ -687,9 +702,10 @@
                 }]
             });
         } catch (err) {
-            if (err && err.name === "AbortError") {
+            if (err && (err.name === "AbortError" || err.name === "Abort")) {
                 return "cancelled";
             }
+            // NotAllowedError / SecurityError 等：回退浏览器下载
             return null;
         }
     };
@@ -705,7 +721,7 @@
         suppressLeaveCheck = true;
 
         try {
-            // 先弹出另存为（保留用户手势），再请求生成文件并写入
+            // 先弹出系统另存为（保留用户手势），再请求生成并写入
             const suggestedName = defaultSuggestedFileName();
             const handleOrStatus = await pickSaveHandle(suggestedName);
             if (handleOrStatus === "cancelled") {
@@ -729,24 +745,21 @@
             }
 
             const blob = await response.blob();
-            const serverName = resolveSuggestedFileName(response.headers.get("Content-Disposition"));
+            const fileName = resolveSuggestedFileName(response.headers.get("Content-Disposition"))
+                || suggestedName;
 
             if (handleOrStatus) {
                 const writable = await handleOrStatus.createWritable();
                 await writable.write(blob);
                 await writable.close();
                 hasExported = true;
-                setMessage("Excel 已保存。", false);
+                setMessage(`Excel 已保存：${handleOrStatus.name || fileName}`, false);
                 return;
             }
 
-            const result = fallbackDownload(blob, serverName || suggestedName);
-            if (result === "cancelled") {
-                setMessage("已取消导出。", false);
-                return;
-            }
+            triggerBrowserDownload(blob, fileName);
             hasExported = true;
-            setMessage("Excel 已生成，请到浏览器下载目录查看。", false);
+            setMessage("Excel 已生成，请在浏览器下载中选择保存位置。", false);
         } catch (error) {
             const message = error instanceof Error ? error.message : "导出失败";
             setMessage(message, true);
