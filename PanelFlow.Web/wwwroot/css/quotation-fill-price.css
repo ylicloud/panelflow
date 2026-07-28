@@ -232,17 +232,6 @@
     font-weight: 600;
 }
 
-.unsaved-badge {
-    display: none;
-    color: #dc3545;
-    font-weight: 600;
-    font-size: 0.8rem;
-}
-
-.unsaved-badge.is-visible {
-    display: inline;
-}
-
 .ht-price-empty {
     background-color: #f0f0f0 !important;
 }

@@ -31,7 +31,6 @@
     const deleteCabinetBtn = document.getElementById("delete-cabinet-btn");
     const addRowBtn = document.getElementById("add-row-btn");
     const deleteRowBtn = document.getElementById("delete-row-btn");
-    const unsavedBadge = document.getElementById("unsaved-badge");
     const colorLegendEl = document.getElementById("color-legend");
     const currentNodeLabelEl = document.getElementById("current-node-label");
     const currentNodeTotalEl = document.getElementById("current-node-total");
@@ -82,8 +81,6 @@
     let cabinetDataMap = {};
     /** 当前选中的控制柜编码（用于高亮和操作） */
     let selectedCabinetCode = "";
-    /** 未保存状态标记 */
-    let dirty = false;
 
     const isRefColumnMode = () => !summaryMode && cabinetViewActive && refPriceColumnVisible;
 
@@ -125,22 +122,6 @@
         }
         infoBarEl.textContent = message;
         infoBarEl.classList.add(isError ? "oa-fill-message--error" : "oa-fill-message--success");
-    };
-
-    /** 标记为未保存状态 */
-    const markDirty = () => {
-        dirty = true;
-        if (unsavedBadge) {
-            unsavedBadge.classList.add("is-visible");
-        }
-    };
-
-    /** 清除未保存状态 */
-    const clearDirty = () => {
-        dirty = false;
-        if (unsavedBadge) {
-            unsavedBadge.classList.remove("is-visible");
-        }
     };
 
     /** 初始化 cabinetList：从 DOM 中读取已有的控制柜节点 */
@@ -345,8 +326,6 @@
             // 重新渲染树
             renderTreeChildren();
 
-            // Req 14.4: 标记未保存状态
-            markDirty();
             setMessage("控制柜顺序已调整，请点击保存以写入数据库。", false);
 
             clearDragIndicators();
@@ -366,7 +345,6 @@
         cabinetList.push({ code, name });
         cabinetDataMap[code] = [];
         renderTreeChildren();
-        markDirty();
         setMessage(`已新增控制柜 ${name}（${code}），请点击保存以写入数据库。`, false);
     };
 
@@ -395,7 +373,6 @@
         renderTreeChildren();
         setSelectedTreeNode("");
         updateCabinetStatusBar("尚未选择");
-        markDirty();
         setMessage(`已删除控制柜"${cab.name}（${cab.code}）"及其下属元件，请点击保存以写入数据库。`, false);
     };
 
@@ -417,7 +394,6 @@
         hot.setDataAtCell(changes, "addRow");
         // 同步 currentRowWzdh
         currentRowWzdh.push("");
-        markDirty();
         setMessage(`已在末尾新增第 ${newSeq} 行，请填写元件信息。`, false);
     };
 
@@ -453,7 +429,6 @@
             hot.alter("remove_row", r, 1);
             currentRowWzdh.splice(r, 1);
         }
-        markDirty();
         recalcTotalAmount();
         setMessage(`已删除 ${rowsToDelete.length} 行元件数据，请点击保存以写入数据库。`, false);
     };
@@ -1980,9 +1955,6 @@
             return;
         }
         if (!cabinetViewActive) return;
-
-        // Req 13.6: 元件字段编辑时标记未保存
-        markDirty();
 
         const triggerCols = new Set([colPrice(), colQty(), colFloat()]);
         const rowsToRecalc = new Set();
