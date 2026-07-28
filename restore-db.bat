@@ -1,4 +1,21 @@
 @echo off
+REM ============================================================================
+REM  本地开发库还原脚本（本机 WINCC02）
+REM
+REM  作用：
+REM    将当前目录下指定的 .bak 完整备份，还原到本机 SQL Server 实例 WINCC02
+REM    中的数据库 DKZX_MIS_MSSQL。典型场景：从正式库/测试库拷贝一份 .bak 到
+REM    本机后，一键覆盖本地开发库，便于联调与排查。
+REM
+REM  与「正式库 → 测试库」一键同步无关：
+REM    - 本脚本只操作本机 WINCC02，使用 Windows 集成认证 (sqlcmd -E)
+REM    - 正式库(192.168.8.3) 刷到测试库(192.168.8.7) 请用 restore-prod-to-test.ps1
+REM
+REM  使用前：
+REM    1. 把目标 .bak 放到本脚本同目录（或改下方 BAK_FILE 路径）
+REM    2. 确认本机已安装 sqlcmd，且能连上 SERVER 实例
+REM    3. 还原会断开该库现有连接并以 REPLACE 覆盖，请先确认无重要本地数据
+REM ============================================================================
 chcp 65001 >nul
 
 set DB_NAME=DKZX_MIS_MSSQL

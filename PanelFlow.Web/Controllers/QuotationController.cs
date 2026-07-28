@@ -28,6 +28,7 @@ public class QuotationController : Controller
     private readonly IElementDictService _elementDictService;
     private readonly IQuotationStructureService _structureService;
     private readonly IQuotationSummaryService _summaryService;
+    private readonly ICabinetQrService _cabinetQrService;
 
     public QuotationController(
         IQuotationService quotationService,
@@ -36,7 +37,8 @@ public class QuotationController : Controller
         IAuditLogService auditLogService,
         IElementDictService elementDictService,
         IQuotationStructureService structureService,
-        IQuotationSummaryService summaryService)
+        IQuotationSummaryService summaryService,
+        ICabinetQrService cabinetQrService)
     {
         _quotationService = quotationService;
         _db = db;
@@ -45,6 +47,7 @@ public class QuotationController : Controller
         _elementDictService = elementDictService;
         _structureService = structureService;
         _summaryService = summaryService;
+        _cabinetQrService = cabinetQrService;
     }
 
     [HttpGet]
@@ -907,6 +910,85 @@ WHERE fabh = {quotationNo}
             .ToList();
 
         return Ok(new { success = true, rows = components });
+    }
+
+    /// <summary>
+    /// 获取或创建控制柜扫码短链（JSON）。
+    /// </summary>
+    [HttpGet]
+    public async Task<IActionResult> GetCabinetQrLink(string id, string unitCode, CancellationToken cancellationToken)
+    {
+        var quotationNo = (id ?? string.Empty).Trim();
+        var cabinetCode = (unitCode ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(quotationNo) || string.IsNullOrWhiteSpace(cabinetCode))
+            return BadRequest(new { success = false, message = "报价单编号和节点编码不能为空" });
+
+        try
+        {
+            var loginUser = HttpContext.Session.GetLoginUser();
+            var link = await _cabinetQrService.GetOrCreateLinkAsync(
+                quotationNo,
+                cabinetCode,
+                loginUser?.UserName,
+                cancellationToken);
+            return Ok(new
+            {
+                success = true,
+                token = link.Token,
+                url = link.PublicUrl,
+                imageUrl = Url.Action(nameof(GetCabinetQrImage), new { id = quotationNo, unitCode = cabinetCode })
+            });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { success = false, message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { success = false, message = ex.Message });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "生成控制柜短链失败。fabh={Fabh}, unitCode={UnitCode}", quotationNo, cabinetCode);
+            return StatusCode(500, new { success = false, message = "生成柜码失败，请稍后重试" });
+        }
+    }
+
+    /// <summary>
+    /// 返回控制柜扫码二维码 PNG。
+    /// </summary>
+    [HttpGet]
+    public async Task<IActionResult> GetCabinetQrImage(string id, string unitCode, CancellationToken cancellationToken)
+    {
+        var quotationNo = (id ?? string.Empty).Trim();
+        var cabinetCode = (unitCode ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(quotationNo) || string.IsNullOrWhiteSpace(cabinetCode))
+            return BadRequest("报价单编号和节点编码不能为空");
+
+        try
+        {
+            var loginUser = HttpContext.Session.GetLoginUser();
+            var link = await _cabinetQrService.GetOrCreateLinkAsync(
+                quotationNo,
+                cabinetCode,
+                loginUser?.UserName,
+                cancellationToken);
+            var png = _cabinetQrService.GenerateQrPng(link.PublicUrl);
+            return File(png, "image/png");
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ex.Message);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(ex.Message);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "生成控制柜二维码失败。fabh={Fabh}, unitCode={UnitCode}", quotationNo, cabinetCode);
+            return StatusCode(500, "生成柜码失败，请稍后重试");
+        }
     }
 
     /// <summary>
