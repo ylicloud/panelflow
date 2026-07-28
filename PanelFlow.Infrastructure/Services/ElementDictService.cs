@@ -41,11 +41,14 @@ public class ElementDictService : IElementDictService
             .Select(x => (int?)x.SortOrder)
             .MaxAsync() ?? 0;
 
+        // 第3级通用元件类型固定为 11（元件）
+        var xlx = dto.Level == 3 ? 11 : dto.Xlx;
+
         var entity = new StdElementDict
         {
             Level = dto.Level,
             Name = (dto.Name ?? string.Empty).Trim(),
-            Xlx = dto.Xlx,
+            Xlx = xlx,
             Amount = dto.Amount > 0 ? dto.Amount : 1m,
             Ggxh = string.IsNullOrWhiteSpace(dto.Ggxh) ? null : dto.Ggxh.Trim(),
             DefaultUnit = string.IsNullOrWhiteSpace(dto.DefaultUnit) ? null : dto.DefaultUnit.Trim(),
@@ -73,7 +76,19 @@ public class ElementDictService : IElementDictService
         }
 
         entity.Name = (dto.Name ?? string.Empty).Trim();
-        entity.Xlx = dto.Xlx;
+        // 第3级通用元件固定 x_lx=11；锁定项(器件)固定 x_lx=1，不允许改
+        if (entity.Level == 3)
+        {
+            entity.Xlx = 11;
+        }
+        else if (entity.IsLocked)
+        {
+            entity.Xlx = 1;
+        }
+        else
+        {
+            entity.Xlx = dto.Xlx;
+        }
         entity.Amount = dto.Amount > 0 ? dto.Amount : 1m;
         entity.Ggxh = string.IsNullOrWhiteSpace(dto.Ggxh) ? null : dto.Ggxh.Trim();
         entity.DefaultUnit = string.IsNullOrWhiteSpace(dto.DefaultUnit) ? null : dto.DefaultUnit.Trim();

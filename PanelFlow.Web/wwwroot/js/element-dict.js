@@ -167,7 +167,19 @@
         fId.value = isEdit ? item.id : "";
         fLevel.value = currentLevel;
         fName.value = isEdit ? item.name : "";
-        fXlx.value = isEdit ? item.xlx : defaultXlxForLevel(currentLevel);
+        // Level3 通用元件固定 x_lx=11；Level2 锁定器件(首位)固定 x_lx=1，均只读
+        const isLevel3Fixed = currentLevel === 3;
+        const isLockedDevice = isEdit && !!item.isLocked && currentLevel === 2;
+        if (isLevel3Fixed) {
+            fXlx.value = 11;
+        } else if (isLockedDevice) {
+            fXlx.value = 1;
+        } else {
+            fXlx.value = isEdit ? item.xlx : defaultXlxForLevel(currentLevel);
+        }
+        fXlx.readOnly = isLevel3Fixed || isLockedDevice;
+        const xlxHint = document.getElementById("f-xlx-hint");
+        if (xlxHint) xlxHint.classList.toggle("d-none", !(isLevel3Fixed || isLockedDevice));
         fAmount.value = isEdit ? formatAmount(item.amount) : formatAmount(defaultAmountForLevel());
         fGgxh.value = isEdit ? (item.ggxh || "") : "";
         fUnit.value = isEdit ? (item.defaultUnit || "") : "";
@@ -183,7 +195,16 @@
     const saveItem = async () => {
         const name = fName.value.trim();
         if (!name) { setInfo("名称不能为空", true); return; }
-        const xlx = parseInt(fXlx.value, 10);
+        // 与弹窗只读规则一致：Level3=11；Level2 锁定器件=1
+        let xlx;
+        if (currentLevel === 3) {
+            xlx = 11;
+        } else if (fId.value) {
+            const editing = items.find((x) => x.id === parseInt(fId.value, 10));
+            xlx = editing && editing.isLocked && currentLevel === 2 ? 1 : parseInt(fXlx.value, 10);
+        } else {
+            xlx = parseInt(fXlx.value, 10);
+        }
         if (!Number.isInteger(xlx) || xlx < 0) { setInfo("类型 x_lx 必须为非负整数", true); return; }
         const amount = parseFloat(fAmount.value);
         if (!Number.isFinite(amount) || amount < 0) { setInfo("数量必须为非负数", true); return; }
