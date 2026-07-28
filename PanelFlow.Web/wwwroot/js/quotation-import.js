@@ -1080,7 +1080,13 @@
     };
 
     /**
-     * 非空报价单：弹出覆盖/追加/取消；空单直接覆盖预览。
+     * 是否已有可保留的原柜（含同页保存后的树）。
+     * 不能只用进页 data-*：空单保存成功后 existingUnitKeys 会更新，但 isEmptyQuotation 仍为 true。
+     */
+    const hasOriginalCabinets = () => existingUnitKeys.size > 0;
+
+    /**
+     * 已有原柜：弹出覆盖/追加/取消；无原柜直接覆盖预览。
      */
     const askPreviewModeAndRun = () => {
         const runMode = (mode) => {
@@ -1090,7 +1096,7 @@
             applyButtonStates();
         };
 
-        if (isEmptyQuotation && !hasExistingCabinetsOnLoad) {
+        if (!hasOriginalCabinets()) {
             runMode("overwrite");
             return;
         }
@@ -1443,7 +1449,7 @@
         }
 
         const newUnitCount = getTreeNodeNamesForSave().length;
-        if (state.importMode === "overwrite" && !isEmptyQuotation) {
+        if (state.importMode === "overwrite" && hasOriginalCabinets()) {
             const ok = window.confirm(
                 `将覆盖原报价单全部内容，仅保留本次 Excel 中的 ${newUnitCount} 个控制柜。是否继续？`
             );
