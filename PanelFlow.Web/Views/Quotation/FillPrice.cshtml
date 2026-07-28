@@ -162,11 +162,14 @@
                     <span id="progress-filled">0</span> / <span id="progress-total">0</span>
                     （<span id="progress-percent">–</span>）
                 </span>
-                <button id="problem-list-toggle" type="button"
-                        class="btn btn-sm btn-outline-warning"
-                        title="点击查看问题清单" disabled>
-                    <i class="bi bi-exclamation-triangle me-1"></i>异常 <span id="anomaly-count">0</span>
-                </button>
+                @if (!isReadOnly)
+                {
+                    <button id="problem-list-toggle" type="button"
+                            class="btn btn-sm btn-outline-warning"
+                            title="点击查看问题清单" disabled>
+                        <i class="bi bi-exclamation-triangle me-1"></i>异常 <span id="anomaly-count">0</span>
+                    </button>
+                }
             </div>
             @if (Model.CanEdit && !isReadOnly)
             {
@@ -176,9 +179,12 @@
                     <i class="bi bi-lightning-charge me-1"></i>引用历史报价
                 </button>
             }
-            <a href="@Url.Action("Summary", new { id = Model.QuotationNo })" class="btn btn-sm btn-outline-warning">
-                <i class="bi bi-calculator me-1"></i>正式汇总
-            </a>
+            @if (!isReadOnly)
+            {
+                <a href="@Url.Action("Summary", new { id = Model.QuotationNo })" class="btn btn-sm btn-outline-warning">
+                    <i class="bi bi-calculator me-1"></i>正式汇总
+                </a>
+            }
             <a href="@Url.Action("Index")" class="btn btn-sm btn-outline-secondary">返回列表</a>
         </div>
     </div>
