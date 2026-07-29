@@ -2788,6 +2788,29 @@ WHERE fabh = {fabh}
                         Xlx = 11
                     });
                 }
+
+                // 每个控制柜器件下末尾追加「柜体」（Excel 已含同名则跳过），供壳体规格同步等使用。
+                var hasCabinetBody = sourceUnit.Components.Any(c =>
+                    string.Equals((c.Name ?? string.Empty).Trim(), "柜体", StringComparison.OrdinalIgnoreCase));
+                if (!hasCabinetBody)
+                {
+                    componentSeq += 1;
+                    result.Add(new BjbWriteRow
+                    {
+                        Xbm = $"{currentUnitCode}0001{componentSeq.ToString("D4", CultureInfo.InvariantCulture)}",
+                        Xmc = "柜体",
+                        Xggxh = string.Empty,
+                        Xdw = BjbImportFieldLimits.Limit("台", BjbImportFieldLimits.XDw),
+                        Xsccj = string.Empty,
+                        Xwzdh = string.Empty,
+                        Xdj = 0m,
+                        Xsl = 1m,
+                        XbjDj = 0m,
+                        XbjbBj = 0m,
+                        XbjbDj = 0m,
+                        Xlx = 11
+                    });
+                }
             }
         }
 
