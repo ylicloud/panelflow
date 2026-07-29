@@ -139,10 +139,10 @@ public class QuotationStructureService : IQuotationStructureService
                 await _db.Database.ExecuteSqlInterpolatedAsync($@"
 INSERT INTO BJB
 (fabh, x_bm, x_mc, x_dw, x_dj, x_fdds, x_sl, x_bj_fdds, x_bj_dj, x_bjb_bj, x_bjb_dj,
- x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf)
+ x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf, x_ktlx)
 VALUES
 ({fabh}, {code}, {node.Name.Trim()}, {d.Xdw}, {d.Xdj}, {d.Xfdds}, {d.Xsl}, {d.XbjFdds}, {d.XbjDj}, {d.XbjbBj}, {d.XbjbDj},
- {d.XbjbDatetime}, {d.XbjbFdds}, {d.Xwzfy}, {d.Xflbh}, {d.Xggxh}, {d.Xsccj}, {d.XkeyRy}, {d.Xjsgsbh}, {d.Xbz}, {d.Xwzdh}, {node.Xlx}, {d.Xcgf})");
+ {d.XbjbDatetime}, {d.XbjbFdds}, {d.Xwzfy}, {d.Xflbh}, {d.Xggxh}, {d.Xsccj}, {d.XkeyRy}, {d.Xjsgsbh}, {d.Xbz}, {d.Xwzdh}, {node.Xlx}, {d.Xcgf}, {d.Xktlx})");
             }
 
             await tx.CommitAsync();
@@ -693,7 +693,8 @@ SELECT
     RTRIM(ISNULL(x_bz, '')) AS Xbz,
     RTRIM(ISNULL(x_wzdh, '')) AS Xwzdh,
     ISNULL(x_lx, 0) AS Xlx,
-    ISNULL(x_cgf, 1) AS Xcgf
+    ISNULL(x_cgf, 1) AS Xcgf,
+    x_ktlx AS Xktlx
 FROM BJB
 WHERE fabh = {{0}}
   AND RTRIM(x_bm) NOT IN ('0', '9999')", fabh.Trim()).ToListAsync();
@@ -934,6 +935,7 @@ WHERE fabh = {{0}}
         public string Xwzdh { get; set; } = string.Empty;
         public int Xlx { get; set; }
         public int Xcgf { get; set; }
+        public int? Xktlx { get; set; }
 
         public BjbRowSnapshot ToSnapshot() => new()
         {
@@ -955,7 +957,8 @@ WHERE fabh = {{0}}
             Xjsgsbh = Xjsgsbh,
             Xbz = Xbz,
             Xwzdh = Xwzdh,
-            Xcgf = Xcgf
+            Xcgf = Xcgf,
+            Xktlx = Xktlx
         };
     }
 }

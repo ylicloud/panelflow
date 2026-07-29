@@ -202,18 +202,18 @@ public class QuotationService : IQuotationService
             await _db.Database.ExecuteSqlInterpolatedAsync($@"
 INSERT INTO BJB
 (fabh, x_bm, x_mc, x_dw, x_dj, x_fdds, x_sl, x_bj_fdds, x_bj_dj, x_bjb_bj, x_bjb_dj,
- x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf)
+ x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf, x_ktlx)
 VALUES
 ({quotationNo}, {"0"}, {string.Empty}, {string.Empty}, {0m}, {0m}, {0m}, {0m}, {0m}, {0m}, {0m},
- NULL, {0m}, {0m}, {string.Empty}, {string.Empty}, {string.Empty}, {string.Empty}, {0m}, {string.Empty}, {string.Empty}, {0}, {0})");
+ NULL, {0m}, {0m}, {string.Empty}, {string.Empty}, {string.Empty}, {string.Empty}, {0m}, {string.Empty}, {string.Empty}, {0}, {0}, {null})");
 
             await _db.Database.ExecuteSqlInterpolatedAsync($@"
 INSERT INTO BJB
 (fabh, x_bm, x_mc, x_dw, x_dj, x_fdds, x_sl, x_bj_fdds, x_bj_dj, x_bjb_bj, x_bjb_dj,
- x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf)
+ x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf, x_ktlx)
 VALUES
 ({quotationNo}, {"9999"}, {"总计"}, {string.Empty}, {0m}, {0m}, {0m}, {0m}, {0m}, {0m}, {0m},
- NULL, {0m}, {0m}, {string.Empty}, {string.Empty}, {string.Empty}, {string.Empty}, {0m}, {string.Empty}, {string.Empty}, {0}, {0})");
+ NULL, {0m}, {0m}, {string.Empty}, {string.Empty}, {string.Empty}, {string.Empty}, {0m}, {string.Empty}, {string.Empty}, {0}, {0}, {null})");
 
             await tx.CommitAsync();
         }
@@ -462,10 +462,10 @@ VALUES
                 var copied = await _db.Database.ExecuteSqlInterpolatedAsync($@"
 INSERT INTO BJB
 (fabh, x_bm, x_mc, x_dw, x_dj, x_fdds, x_sl, x_bj_fdds, x_bj_dj, x_bjb_bj, x_bjb_dj,
- x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf)
+ x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf, x_ktlx)
 SELECT
 {newKey}, x_bm, x_mc, x_dw, x_dj, x_fdds, x_sl, x_bj_fdds, x_bj_dj, x_bjb_bj, x_bjb_dj,
- x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf
+ x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf, x_ktlx
 FROM BJB
 WHERE fabh = {sourceKey}");
 

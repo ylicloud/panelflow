@@ -2883,20 +2883,40 @@
     let currentAttrXlx = -1;
     let attrSaveTimer = 0;
 
-    const ATTR_COLS = [
-        {
-            data: "cabinetName", title: "控制柜", readOnly: true, width: 110,
-            renderer(instance, td, row) {
-                const rowData = instance.getSourceDataAtRow(row) || {};
-                if (rowData.isPlaceholder) {
-                    td.textContent = "（无此项）";
-                    td.className = "ht-placeholder-row";
-                } else {
-                    td.textContent = rowData.cabinetName || rowData.cabinetCode || "";
-                }
-                return td;
+    const KTLX_LABELS = ["柜", "台", "箱", "盒"];
+    const KTLX_LABEL_TO_VALUE = {
+        "柜": 1,
+        "台": 2,
+        "箱": 3,
+        "盒": 4
+    };
+    const KTLX_VALUE_TO_LABEL = { 1: "柜", 2: "台", 3: "箱", 4: "盒" };
+
+    const ATTR_CABINET_COL = {
+        data: "cabinetName", title: "控制柜", readOnly: true, width: 110,
+        renderer(instance, td, row) {
+            const rowData = instance.getSourceDataAtRow(row) || {};
+            if (rowData.isPlaceholder) {
+                td.textContent = "（无此项）";
+                td.className = "ht-placeholder-row";
+            } else {
+                td.textContent = rowData.cabinetName || rowData.cabinetCode || "";
             }
-        },
+            return td;
+        }
+    };
+
+    const ATTR_KTLX_COL = {
+        data: "ktlxLabel",
+        title: "壳体类型",
+        type: "dropdown",
+        source: KTLX_LABELS,
+        allowInvalid: false,
+        strict: true,
+        width: 90
+    };
+
+    const ATTR_VALUE_COLS = [
         { data: "x_ggxh", title: "规格型号", width: 180 },
         { data: "x_dw", title: "单位", width: 55 },
         { data: "x_bj_dj", title: "单价", type: "numeric", numericFormat: { pattern: "0.00" }, width: 85 },
@@ -2920,15 +2940,33 @@
         { data: "x_sccj", title: "厂家", width: 110 }
     ];
 
+    const ATTR_COLS = [ATTR_CABINET_COL, ...ATTR_VALUE_COLS];
+    const ATTR_COLS_HOUSING = [ATTR_CABINET_COL, ATTR_KTLX_COL, ...ATTR_VALUE_COLS];
+
+    const isHousingAttrView = () => currentAttrXlx === 13;
+
+    const getAttrColumns = () => (isHousingAttrView() ? ATTR_COLS_HOUSING : ATTR_COLS);
+
+    const refreshKtlxSummaryBadge = (counts) => {
+        const el = document.getElementById("ktlx-summary-badge");
+        if (!el || !counts) return;
+        let text = `控制柜 ${counts.cabinet || 0} · 操作台 ${counts.console || 0} · 操作箱 ${counts.box || 0} · 操作盒 ${counts.case || 0}`;
+        if ((counts.other || 0) > 0) {
+            text += ` · 其他 ${counts.other}`;
+        }
+        el.textContent = text;
+    };
+
     const initHotAttr = () => {
         if (!hotAttrContainer || typeof Handsontable === "undefined") return;
         if (hotAttr) { hotAttr.destroy(); hotAttr = null; }
 
+        const cols = getAttrColumns();
         hotAttr = new Handsontable(hotAttrContainer, {
             licenseKey: attrLicenseKey,
             data: [],
-            columns: ATTR_COLS,
-            colHeaders: ATTR_COLS.map(c => c.title),
+            columns: cols,
+            colHeaders: cols.map(c => c.title),
             rowHeaders: true,
             stretchH: "all",
             width: "100%",
@@ -2936,12 +2974,24 @@
             contextMenu: false,
             manualRowMove: false,
             manualColumnResize: true,
+            fillHandle: true,
+            copyPaste: true,
             cells(row, col) {
                 const rowData = this.instance.getSourceDataAtRow(row);
+                const housing = isHousingAttrView();
+                const ktlxColIndex = housing ? 1 : -1;
+                const priceColIndex = housing ? 4 : 3;
+
+                // 壳体视图：占位行也可改「壳体类型」（写 Level1.x_ktlx）
+                if (housing && col === ktlxColIndex && rowData && rowData.cabinetCode) {
+                    if (globalReadOnly) return { readOnly: true };
+                    return {};
+                }
+
                 if (globalReadOnly || !rowData || rowData.isPlaceholder || !rowData.x_bm) {
                     return { readOnly: true, className: "ht-placeholder-row" };
                 }
-                if (col === 3) {
+                if (col === priceColIndex) {
                     const price = parseFloat(rowData.x_bj_dj) || 0;
                     if (price <= 0) return { className: "ht-price-empty" };
                 }
@@ -2949,6 +2999,17 @@
             },
             afterChange(changes, source) {
                 if (!changes || source === "loadData" || globalReadOnly) return;
+                // 同步 ktlxLabel → x_ktlx，便于本地计数
+                if (isHousingAttrView()) {
+                    changes.forEach(([row, prop, , newVal]) => {
+                        if (prop !== "ktlxLabel") return;
+                        const rowData = hotAttr.getSourceDataAtRow(row);
+                        if (!rowData) return;
+                        const label = (newVal == null ? "" : String(newVal)).trim();
+                        rowData.ktlxLabel = label;
+                        rowData.x_ktlx = label ? (KTLX_LABEL_TO_VALUE[label] ?? null) : null;
+                    });
+                }
                 clearTimeout(attrSaveTimer);
                 attrSaveTimer = setTimeout(() => saveAttrItems(), 600);
                 updateAttrTotal();
@@ -2965,7 +3026,19 @@
             const result = await resp.json();
             if (!result.success) throw new Error(result.message || "加载属性数据失败");
             currentAttrData = Array.isArray(result.rows) ? result.rows : [];
+            currentAttrData.forEach((row) => {
+                if (!row) return;
+                const v = row.x_ktlx;
+                row.ktlxLabel = (v >= 1 && v <= 4) ? (KTLX_VALUE_TO_LABEL[v] || "") : "";
+            });
             if (!hotAttr) initHotAttr();
+            else {
+                const cols = getAttrColumns();
+                hotAttr.updateSettings({
+                    columns: cols,
+                    colHeaders: cols.map(c => c.title)
+                });
+            }
             hotAttr.loadData(currentAttrData);
             requestAnimationFrame(() => {
                 hotAttr.updateSettings({ height: calcAttrTableHeight() });
@@ -2974,30 +3047,51 @@
             if (attrNodeLabelEl) attrNodeLabelEl.textContent = attrName || `属性 ${xlx}`;
             updateAttrTotal();
             if (batchFillBtn) batchFillBtn.classList.remove("d-none");
-            // 仅「壳体」(x_lx=13) 显示同步尺寸按钮
+            // 仅「壳体」(x_lx=13) 显示同步尺寸按钮与壳体类型提示
             if (syncHousingSpecBtn) {
                 syncHousingSpecBtn.classList.toggle("d-none", xlx !== 13 && attrName !== "壳体");
+            }
+            const ktlxHint = document.getElementById("attr-ktlx-hint");
+            if (ktlxHint) {
+                ktlxHint.classList.toggle("d-none", xlx !== 13 && attrName !== "壳体");
             }
         } catch (e) {
             if (attrNodeLabelEl) attrNodeLabelEl.textContent = "加载失败";
             if (syncHousingSpecBtn) syncHousingSpecBtn.classList.add("d-none");
+            document.getElementById("attr-ktlx-hint")?.classList.add("d-none");
         }
     };
 
     const saveAttrItems = async ({ throwOnError = false } = {}) => {
         if (!saveLeafItemsUrl || !hotAttr) return true;
         const attrQuotationNo = hotAttrContainer?.dataset.quotationNo || leafQuotationNo;
+        const housing = isHousingAttrView();
         const items = hotAttr.getSourceData()
-            .filter(row => row && !row.isPlaceholder && row.x_bm)
-            .map(row => ({
-                code: row.x_bm,
-                spec: row.x_ggxh || null,
-                unit: row.x_dw || null,
-                price: parseFloat(row.x_bj_dj) || 0,
-                qty: parseFloat(row.x_sl) || 0,
-                floatRate: parseFloat(row.x_fdds) || 0,
-                vendor: row.x_sccj || null
-            }));
+            .filter((row) => {
+                if (!row) return false;
+                if (housing && row.cabinetCode) return true;
+                return !row.isPlaceholder && row.x_bm;
+            })
+            .map((row) => {
+                const item = {
+                    code: row.x_bm || "",
+                    spec: row.x_ggxh || null,
+                    unit: row.x_dw || null,
+                    price: parseFloat(row.x_bj_dj) || 0,
+                    qty: parseFloat(row.x_sl) || 0,
+                    floatRate: parseFloat(row.x_fdds) || 0,
+                    vendor: row.x_sccj || null
+                };
+                if (housing && row.cabinetCode) {
+                    const label = (row.ktlxLabel || "").trim();
+                    item.cabinetCode = row.cabinetCode;
+                    item.updateKtlx = true;
+                    item.ktlx = label ? (KTLX_LABEL_TO_VALUE[label] ?? null) : null;
+                }
+                return item;
+            })
+            // 无 L2 行且非壳体柜型更新时跳过；壳体仅更新柜型的占位行保留
+            .filter((item) => item.code || item.updateKtlx);
 
         if (items.length === 0) return true;
         const token = getAntiForgeryToken();
@@ -3013,6 +3107,9 @@
             const payload = await response.json().catch(() => ({}));
             if (!response.ok || payload.success === false) {
                 throw new Error(payload.message || "保存属性数据失败");
+            }
+            if (payload.ktlxCounts) {
+                refreshKtlxSummaryBadge(payload.ktlxCounts);
             }
             return true;
         } catch (err) {
@@ -3082,7 +3179,7 @@
         });
     }
 
-    // ── 同步壳体尺寸 → 柜体元件规格 ──
+    // ── 同步壳体尺寸 → 器件下柜/台/箱/盒元件 ──
     if (syncHousingSpecBtn) {
         syncHousingSpecBtn.addEventListener("click", async () => {
             const syncUrl = (syncHousingSpecBtn.dataset.syncUrl || "").trim();
@@ -3091,13 +3188,13 @@
                 setMessage("同步接口未配置", true);
                 return;
             }
-            if (!confirm("将把各控制柜「壳体」的规格型号、单位、厂家写入该柜下「柜体」元件；柜体单价保持为 0（避免与壳体重复计价）。是否继续？")) {
+            if (!confirm("将按各柜「壳体类型」(柜/台/箱/盒) 在器件元件列表末写入或更新对应简称行：规格/单位/数量/厂家取自壳体行，单价为 0（避免重复计价）。未选类型或无规格的柜将跳过。是否继续？")) {
                 return;
             }
 
             syncHousingSpecBtn.disabled = true;
             try {
-                // 先落库当前壳体表格，避免未保存的规格被漏同步
+                // 先落库当前壳体表格，避免未保存的规格/类型被漏同步
                 clearTimeout(attrSaveTimer);
                 await saveAttrItems({ throwOnError: true });
 

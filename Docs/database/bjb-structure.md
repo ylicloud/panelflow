@@ -119,6 +119,15 @@ BJFAT.fabh = 2026-02-012
 
 属性视图（FillPrice）：按 Level 2 行的 `x_lx` 跨柜分组（跳过 `x_lx = 1` 的器件行）。
 
+### 3.1 柜体类型 `x_ktlx`（与 `x_lx` 分离）
+
+Level 1 单元行上的 **柜 / 台 / 箱 / 盒** 身份由可空列 `x_ktlx` 表达，**不改变** Level 1 的 `x_lx = 1`。
+
+- 只写在 4 位 Level 1 业务行；L2/L3 与 `0`/`9999` 保持 `NULL`
+- 枚举：`1` 控制柜 / `2` 操作台 / `3` 操作箱 / `4` 操作盒 / `5` 其他 / `NULL` 非实体或不适用
+- 导入时按 Level 1 `x_mc` 推断柜/台/箱/盒，否则为 `5`（其他）；详见方案文档 §5.1
+- 完整方案（写入规则、统计口径、填价页汇总条、否决项）见 **[bjb-x-ktlx-design.md](bjb-x-ktlx-design.md)**；DDL 见 `Docs/alter-bjb-x-ktlx.sql`
+
 ---
 
 ## 4. 主要字段说明
@@ -149,6 +158,7 @@ BJFAT.fabh = 2026-02-012
 | `x_jsgsbh` | numeric | 系数 |
 | `x_bz` | char(300) | 备注 |
 | `x_lx` | int | 类型（见 §3） |
+| `x_ktlx` | int NULL | **柜体类型**（仅 Level 1；见 §3.1 / [bjb-x-ktlx-design.md](bjb-x-ktlx-design.md)） |
 | `x_cgf` | int | 采购标志，默认 1 |
 
 **金额计算（填价 UI）：**
@@ -182,15 +192,19 @@ BJFAT.fabh = 2026-02-012
 ## 6. 约束与注意事项
 
 1. **不要**在应用层随意改 `fabh`、`x_bm` 长度规则或 `x_lx` 语义（与 PB 汇总槽位 `x_zj1..x_zj10` 对齐）。
-2. 删除报价单结构时，保留 `x_bm IN ('0','9999')` 的策略因功能而异（导入保存方案会 `DELETE … NOT IN ('0','9999')` 后整树重写）。
-3. `char(n)` 字段按 GBK 字节计长度，导入截断见 `BjbImportFieldLimits`。
-4. 实体 `BjbItem` 仅映射部分常用列；结构维护写回使用原生 SQL 写入更多列。
-5. 异常编码（长度非 4/8/12）在结构服务中记为 **orphan**，不应在正常业务流程中出现。
+2. **不要**用 `x_bm` 位段或 `x_lx` 区分柜/台/箱/盒；柜型用 `x_ktlx`（见 §3.1）。
+3. 删除报价单结构时，保留 `x_bm IN ('0','9999')` 的策略因功能而异（导入保存方案会 `DELETE … NOT IN ('0','9999')` 后整树重写）。
+4. `char(n)` 字段按 GBK 字节计长度，导入截断见 `BjbImportFieldLimits`。
+5. 实体 `BjbItem` 仅映射部分常用列；结构维护写回使用原生 SQL 写入更多列。
+6. 异常编码（长度非 4/8/12）在结构服务中记为 **orphan**，不应在正常业务流程中出现。
 
 ---
 
 ## 7. 相关文档
 
+- 柜体类型 `x_ktlx` 方案：`Docs/database/bjb-x-ktlx-design.md`
+- 柜体类型 DDL：`Docs/alter-bjb-x-ktlx.sql`
+- 壳体类型与材质分类（字典草稿）：`Docs/壳体类型与材质分类.md`
 - 报价业务流程：`Docs/technical-requirements/quotation.md`
 - 字段映射（新建/删除联动）：`Docs/database/database-mapping.md` §8
 - 元件结构维护需求：`.kiro/specs/quotation-element-maintenance/requirements.md`

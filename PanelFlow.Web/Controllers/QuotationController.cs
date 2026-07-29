@@ -591,7 +591,8 @@ public class QuotationController : Controller
             {
                 Code = (x.x_bm ?? string.Empty).Trim(),
                 Name = (x.x_mc ?? string.Empty).Trim(),
-                Lx = x.x_lx
+                Lx = x.x_lx,
+                Ktlx = x.x_ktlx
             })
             .ToListAsync();
 
@@ -647,6 +648,12 @@ public class QuotationController : Controller
             .OrderBy(x => x.Xlx)
             .ToList();
 
+        // 柜体类型汇总（主类型始终展示；其他仅 count>0 时追加）
+        var ktlxCounts = rows4
+            .Where(x => x.Ktlx.HasValue)
+            .GroupBy(x => x.Ktlx!.Value)
+            .ToDictionary(g => g.Key, g => g.Count());
+
         // 权限判断：报价人本人或管理员可编辑
         var loginUser = HttpContext.Session.GetLoginUser();
         var loginUserName = (loginUser?.UserName ?? string.Empty).Trim();
@@ -663,7 +670,12 @@ public class QuotationController : Controller
             ActiveSection = activeSection,
             TreeNodes = treeNodes,
             AttrNodes = attrNodes,
-            CanEdit = canEdit
+            CanEdit = canEdit,
+            KtlxCabinetCount = ktlxCounts.GetValueOrDefault(BjbKtlxHelper.Cabinet),
+            KtlxConsoleCount = ktlxCounts.GetValueOrDefault(BjbKtlxHelper.Console),
+            KtlxBoxCount = ktlxCounts.GetValueOrDefault(BjbKtlxHelper.Box),
+            KtlxCaseCount = ktlxCounts.GetValueOrDefault(BjbKtlxHelper.Case),
+            KtlxOtherCount = ktlxCounts.GetValueOrDefault(BjbKtlxHelper.Other)
         };
         return viewModel;
     }
@@ -777,7 +789,8 @@ public class QuotationController : Controller
                 Qty = x.x_sl,
                 FloatRate = x.x_fdds,
                 Vendor = (x.x_sccj ?? string.Empty).Trim(),
-                Lx = x.x_lx
+                Lx = x.x_lx,
+                Ktlx = x.x_ktlx
             })
             .ToListAsync();
 
@@ -805,6 +818,8 @@ public class QuotationController : Controller
                     x_sl = x.Qty ?? 0m,
                     x_fdds = x.FloatRate ?? 0m,
                     x_sccj = x.Vendor,
+                    x_ktlx = x.Ktlx,
+                    ktlxLabel = BjbKtlxHelper.GetShortName(x.Ktlx),
                     isPlaceholder = false
                 })
                 .ToList();
@@ -823,17 +838,23 @@ public class QuotationController : Controller
             .Select(x => x.Code[..4])
             .ToHashSet(StringComparer.Ordinal);
 
-        // 控制柜名称 map
+        // 控制柜名称 / 柜型 map（Level 1）
         var cabinetNameMap = rows
             .Where(x => x.Code.Length == 4 && level2L1Prefixes.Contains(x.Code))
             .ToDictionary(x => x.Code, x => string.IsNullOrWhiteSpace(x.Name) ? x.Code : x.Name,
                 StringComparer.Ordinal);
+
+        var cabinetKtlxMap = rows
+            .Where(x => x.Code.Length == 4 && level2L1Prefixes.Contains(x.Code))
+            .ToDictionary(x => x.Code, x => x.Ktlx, StringComparer.Ordinal);
 
         var result = level2L1Prefixes
             .OrderBy(c => c)
             .Select(cabCode =>
             {
                 var cabName = cabinetNameMap.TryGetValue(cabCode, out var n) ? n : cabCode;
+                var ktlx = cabinetKtlxMap.TryGetValue(cabCode, out var k) ? k : null;
+                var ktlxLabel = BjbKtlxHelper.GetShortName(ktlx);
                 if (attrByL1.TryGetValue(cabCode, out var attr))
                 {
                     return (object)new
@@ -848,10 +869,12 @@ public class QuotationController : Controller
                         x_sl = attr.Qty ?? 0m,
                         x_fdds = attr.FloatRate ?? 0m,
                         x_sccj = attr.Vendor,
+                        x_ktlx = ktlx,
+                        ktlxLabel,
                         isPlaceholder = false
                     };
                 }
-                // 该控制柜缺少此属性行，返回占位记录
+                // 该控制柜缺少此属性行，返回占位记录（仍带 Level1 柜型）
                 return (object)new
                 {
                     cabinetCode = cabCode,
@@ -864,6 +887,8 @@ public class QuotationController : Controller
                     x_sl = 0m,
                     x_fdds = 0m,
                     x_sccj = (string?)null,
+                    x_ktlx = ktlx,
+                    ktlxLabel,
                     isPlaceholder = true
                 };
             })
@@ -908,16 +933,18 @@ public class QuotationController : Controller
         await using var tx = await _db.Database.BeginTransactionAsync();
         try
         {
+            var ktlxUpdated = false;
             foreach (var item in request.Items)
             {
                 var code = (item.Code ?? string.Empty).Trim();
-                if (string.IsNullOrWhiteSpace(code)) continue;
-                // BJB 历史列多为 NOT NULL 的 char；未填时写空格，避免 UPDATE 写入 NULL 失败
-                var spec = string.IsNullOrWhiteSpace(item.Spec) ? " " : item.Spec.Trim();
-                var unit = string.IsNullOrWhiteSpace(item.Unit) ? " " : item.Unit.Trim();
-                var vendor = string.IsNullOrWhiteSpace(item.Vendor) ? " " : item.Vendor.Trim();
-                var dj = item.Price * (1 + (item.FloatRate) / 100m);
-                await _db.Database.ExecuteSqlInterpolatedAsync($@"
+                if (!string.IsNullOrWhiteSpace(code))
+                {
+                    // BJB 历史列多为 NOT NULL 的 char；未填时写空格，避免 UPDATE 写入 NULL 失败
+                    var spec = string.IsNullOrWhiteSpace(item.Spec) ? " " : item.Spec.Trim();
+                    var unit = string.IsNullOrWhiteSpace(item.Unit) ? " " : item.Unit.Trim();
+                    var vendor = string.IsNullOrWhiteSpace(item.Vendor) ? " " : item.Vendor.Trim();
+                    var dj = item.Price * (1 + (item.FloatRate) / 100m);
+                    await _db.Database.ExecuteSqlInterpolatedAsync($@"
 UPDATE BJB SET
     x_ggxh      = {spec},
     x_dw        = {unit},
@@ -930,9 +957,47 @@ UPDATE BJB SET
     x_dj        = {dj}
 WHERE fabh = {quotationNo}
   AND LTRIM(RTRIM(x_bm)) = {code}");
+                }
+
+                // Level1 柜体类型：有 4 位柜码且显式要求更新时写入 x_ktlx
+                if (!item.UpdateKtlx)
+                {
+                    continue;
+                }
+
+                var cabCode = (item.CabinetCode ?? string.Empty).Trim();
+                if (cabCode.Length != 4 || cabCode is "0" or "9999")
+                {
+                    continue;
+                }
+
+                if (!BjbKtlxHelper.IsValidHousingType(item.Ktlx))
+                {
+                    await tx.RollbackAsync();
+                    return BadRequest(new { success = false, message = $"壳体类型无效（柜 {cabCode}，仅允许柜/台/箱/盒或空）" });
+                }
+
+                await _db.Database.ExecuteSqlInterpolatedAsync($@"
+UPDATE BJB SET x_ktlx = {item.Ktlx}
+WHERE fabh = {quotationNo}
+  AND LTRIM(RTRIM(x_bm)) = {cabCode}");
+                ktlxUpdated = true;
             }
+
             await tx.CommitAsync();
-            return Ok(new { success = true, message = $"已保存 {request.Items.Count} 行" });
+
+            object? ktlxCounts = null;
+            if (ktlxUpdated)
+            {
+                ktlxCounts = await BuildKtlxCountsAsync(quotationNo);
+            }
+
+            return Ok(new
+            {
+                success = true,
+                message = $"已保存 {request.Items.Count} 行",
+                ktlxCounts
+            });
         }
         catch (Exception ex)
         {
@@ -942,9 +1007,32 @@ WHERE fabh = {quotationNo}
         }
     }
 
+    private async Task<object> BuildKtlxCountsAsync(string quotationNo)
+    {
+        var level1 = await _db.BjbItems
+            .AsNoTracking()
+            .Where(x => x.fabh == quotationNo)
+            .Select(x => new { Code = (x.x_bm ?? string.Empty).Trim(), x.x_ktlx })
+            .ToListAsync();
+
+        var counts = level1
+            .Where(x => x.Code.Length == 4 && x.Code is not ("0" or "9999") && x.x_ktlx.HasValue)
+            .GroupBy(x => x.x_ktlx!.Value)
+            .ToDictionary(g => g.Key, g => g.Count());
+
+        return new
+        {
+            cabinet = counts.GetValueOrDefault(BjbKtlxHelper.Cabinet),
+            console = counts.GetValueOrDefault(BjbKtlxHelper.Console),
+            box = counts.GetValueOrDefault(BjbKtlxHelper.Box),
+            @case = counts.GetValueOrDefault(BjbKtlxHelper.Case),
+            other = counts.GetValueOrDefault(BjbKtlxHelper.Other)
+        };
+    }
+
     /// <summary>
-    /// 将各控制柜「壳体」(Level2, x_lx=13) 的规格/单位/厂家同步到该柜下名称为「柜体」的 Level3 元件
-    /// （12 位 x_bm，前 4 位=柜码）。不同步单价，并将柜体单价相关字段置 0，避免与壳体重复计价。
+    /// 将各控制柜「壳体」(Level2, x_lx=13) 的规格/单位/数量/厂家，按 Level1.x_ktlx 简称
+    /// （柜/台/箱/盒）upsert 到该柜「器件」下的 Level3 元件（单价相关字段置 0，避免重复计价）。
     /// </summary>
     [HttpPost]
     [ValidateAntiForgeryToken]
@@ -972,7 +1060,6 @@ WHERE fabh = {quotationNo}
             return StatusCode(403, new { success = false, message = "无权修改此报价单" });
 
         const int housingXlx = 13;
-        const string cabinetBodyName = "柜体";
 
         var rows = await _db.BjbItems
             .AsNoTracking()
@@ -983,25 +1070,28 @@ WHERE fabh = {quotationNo}
                 Name = (x.x_mc ?? string.Empty).Trim(),
                 Spec = (x.x_ggxh ?? string.Empty).Trim(),
                 Unit = (x.x_dw ?? string.Empty).Trim(),
+                Qty = x.x_sl,
                 Vendor = (x.x_sccj ?? string.Empty).Trim(),
-                Lx = x.x_lx
+                Lx = x.x_lx,
+                Ktlx = x.x_ktlx
             })
             .ToListAsync();
 
+        var ktlxByCab = rows
+            .Where(x => x.Code.Length == 4 && x.Code is not ("0" or "9999"))
+            .ToDictionary(x => x.Code, x => x.Ktlx, StringComparer.Ordinal);
+
         var housings = rows
-            .Where(x => x.Code.Length == 8 && x.Lx == housingXlx && !string.IsNullOrWhiteSpace(x.Spec))
+            .Where(x => x.Code.Length == 8 && x.Lx == housingXlx)
             .ToList();
 
         if (housings.Count == 0)
-            return Ok(new { success = true, updated = 0, skippedNoSpec = 0, skippedNoBody = 0, message = "没有已填写规格型号的壳体行" });
+            return Ok(new { success = true, updated = 0, inserted = 0, skippedNoSpec = 0, skippedNoType = 0, message = "没有壳体行" });
 
-        var cabinetBodies = rows
-            .Where(x => x.Code.Length == 12
-                        && string.Equals(x.Name, cabinetBodyName, StringComparison.Ordinal))
-            .ToList();
-
-        var skippedNoBody = 0;
+        var skippedNoSpec = 0;
+        var skippedNoType = 0;
         var updated = 0;
+        var inserted = 0;
 
         await using var tx = await _db.Database.BeginTransactionAsync();
         try
@@ -1009,51 +1099,126 @@ WHERE fabh = {quotationNo}
             foreach (var housing in housings)
             {
                 var cabinetCode = housing.Code[..4];
-                var targets = cabinetBodies
-                    .Where(b => b.Code.StartsWith(cabinetCode, StringComparison.Ordinal))
-                    .ToList();
-
-                if (targets.Count == 0)
+                if (string.IsNullOrWhiteSpace(housing.Spec))
                 {
-                    skippedNoBody++;
+                    skippedNoSpec++;
                     continue;
                 }
 
-                // BJB 历史列为 NOT NULL char；空值写空格
+                if (!ktlxByCab.TryGetValue(cabinetCode, out var ktlx)
+                    || !ktlx.HasValue
+                    || !BjbKtlxHelper.IsValidHousingType(ktlx)
+                    || ktlx is null)
+                {
+                    skippedNoType++;
+                    continue;
+                }
+
+                // IsValidHousingType 允许 null；此处已排除 null，且仅 1–4
+                if (ktlx.Value < BjbKtlxHelper.Cabinet || ktlx.Value > BjbKtlxHelper.Case)
+                {
+                    skippedNoType++;
+                    continue;
+                }
+
+                var shortName = BjbKtlxHelper.GetShortName(ktlx.Value);
+                if (string.IsNullOrEmpty(shortName))
+                {
+                    skippedNoType++;
+                    continue;
+                }
+
+                var devicePrefix = cabinetCode + "0001";
+                var deviceComponents = rows
+                    .Where(x => x.Code.Length == 12
+                                && x.Code.StartsWith(devicePrefix, StringComparison.Ordinal))
+                    .OrderBy(x => x.Code, StringComparer.Ordinal)
+                    .ToList();
+
+                var shortNameRows = deviceComponents
+                    .Where(x => BjbKtlxHelper.IsShortName(x.Name))
+                    .OrderBy(x => x.Code, StringComparer.Ordinal)
+                    .ToList();
+
                 var spec = string.IsNullOrWhiteSpace(housing.Spec) ? " " : housing.Spec.Trim();
                 var unit = string.IsNullOrWhiteSpace(housing.Unit) ? " " : housing.Unit.Trim();
                 var vendor = string.IsNullOrWhiteSpace(housing.Vendor) ? " " : housing.Vendor.Trim();
+                var qty = housing.Qty ?? 0m;
                 var wzdh = SpecNormalizer.Normalize(spec);
 
-                foreach (var body in targets)
+                if (shortNameRows.Count > 0)
                 {
+                    var keep = shortNameRows[^1];
+                    foreach (var dup in shortNameRows.Take(shortNameRows.Count - 1))
+                    {
+                        await _db.Database.ExecuteSqlInterpolatedAsync($@"
+DELETE FROM BJB
+WHERE fabh = {quotationNo}
+  AND LTRIM(RTRIM(x_bm)) = {dup.Code}");
+                    }
+
                     var affected = await _db.Database.ExecuteSqlInterpolatedAsync($@"
 UPDATE BJB SET
+    x_mc     = {shortName},
     x_ggxh   = {spec},
     x_dw     = {unit},
+    x_sl     = {qty},
     x_sccj   = {vendor},
     x_wzdh   = {wzdh},
     x_bj_dj  = 0,
     x_bjb_dj = 0,
     x_bjb_bj = 0,
-    x_dj     = 0
+    x_dj     = 0,
+    x_lx     = 11
 WHERE fabh = {quotationNo}
-  AND LTRIM(RTRIM(x_bm)) = {body.Code}");
+  AND LTRIM(RTRIM(x_bm)) = {keep.Code}");
                     if (affected > 0)
-                        updated += affected;
+                        updated++;
+                }
+                else
+                {
+                    var maxSeq = 0;
+                    foreach (var c in deviceComponents)
+                    {
+                        if (c.Code.Length == 12
+                            && int.TryParse(c.Code.AsSpan(8, 4), NumberStyles.None, CultureInfo.InvariantCulture, out var seq)
+                            && seq > maxSeq)
+                        {
+                            maxSeq = seq;
+                        }
+                    }
+
+                    var newCode = $"{devicePrefix}{(maxSeq + 1).ToString("D4", CultureInfo.InvariantCulture)}";
+                    await _db.Database.ExecuteSqlInterpolatedAsync($@"
+INSERT INTO BJB
+(fabh, x_bm, x_mc, x_dw, x_dj, x_fdds, x_sl, x_bj_fdds, x_bj_dj, x_bjb_bj, x_bjb_dj,
+ x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf, x_ktlx)
+VALUES
+({quotationNo}, {newCode}, {shortName}, {unit}, {0m}, {0m}, {qty}, {0m}, {0m}, {0m}, {0m},
+ NULL, {0m}, {0m}, {string.Empty}, {spec}, {vendor}, {string.Empty}, {0m}, {string.Empty}, {wzdh}, {11}, {1}, {null})");
+                    inserted++;
+                    // 内存列表补充，避免同请求内后续柜序号冲突（本循环按柜独立，无需）
                 }
             }
 
             await tx.CommitAsync();
+            var total = updated + inserted;
+            var skipParts = new List<string>();
+            if (skippedNoSpec > 0) skipParts.Add($"{skippedNoSpec} 个无规格");
+            if (skippedNoType > 0) skipParts.Add($"{skippedNoType} 个未选柜/台/箱/盒");
+            var skipMsg = skipParts.Count > 0 ? "；跳过：" + string.Join("，", skipParts) : "";
+
             return Ok(new
             {
                 success = true,
                 updated,
-                skippedNoBody,
-                message = updated > 0
-                    ? $"已同步 {updated} 处「柜体」规格/单位/厂家（单价保持为 0）" + (skippedNoBody > 0 ? $"；{skippedNoBody} 个柜无「柜体」元件，已跳过" : "")
-                    : skippedNoBody > 0
-                        ? $"未更新：{skippedNoBody} 个有壳体规格的控制柜下未找到「柜体」元件"
+                inserted,
+                skippedNoSpec,
+                skippedNoType,
+                message = total > 0
+                    ? $"已同步 {total} 条柜/台/箱/盒元件（更新 {updated}，新增 {inserted}，单价为 0）{skipMsg}"
+                    : skipParts.Count > 0
+                        ? $"未同步：{string.Join("，", skipParts)}"
                         : "无需更新"
             });
         }
@@ -2373,10 +2538,10 @@ WHERE fabh = {quotationNo}
                     await _db.Database.ExecuteSqlInterpolatedAsync($@"
 INSERT INTO BJB
 (fabh, x_bm, x_mc, x_dw, x_dj, x_fdds, x_sl, x_bj_fdds, x_bj_dj, x_bjb_bj, x_bjb_dj,
- x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf)
+ x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf, x_ktlx)
 VALUES
 ({fabh}, {xbm}, {row.Xmc}, {row.Xdw}, {row.Xdj}, {row.Xfdds}, {row.Xsl}, {0m}, {row.XbjDj}, {row.XbjbBj}, {row.XbjbDj},
- {importTime}, {0m}, {0m}, {string.Empty}, {row.Xggxh}, {row.Xsccj}, {string.Empty}, {0m}, {string.Empty}, {row.Xwzdh}, {row.Xlx}, {1})");
+ {importTime}, {0m}, {0m}, {string.Empty}, {row.Xggxh}, {row.Xsccj}, {string.Empty}, {0m}, {string.Empty}, {row.Xwzdh}, {row.Xlx}, {1}, {row.Xktlx})");
                 }
 
                 current += 1;
@@ -2396,10 +2561,10 @@ VALUES
                 await _db.Database.ExecuteSqlInterpolatedAsync($@"
 INSERT INTO BJB
 (fabh, x_bm, x_mc, x_dw, x_dj, x_fdds, x_sl, x_bj_fdds, x_bj_dj, x_bjb_bj, x_bjb_dj,
- x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf)
+ x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf, x_ktlx)
 VALUES
 ({fabh}, {xbm}, {row.Xmc}, {row.Xdw}, {row.Xdj}, {row.Xfdds}, {row.Xsl}, {0m}, {row.XbjDj}, {row.XbjbBj}, {row.XbjbDj},
- {importTime}, {0m}, {0m}, {string.Empty}, {row.Xggxh}, {row.Xsccj}, {string.Empty}, {0m}, {string.Empty}, {row.Xwzdh}, {row.Xlx}, {1})");
+ {importTime}, {0m}, {0m}, {string.Empty}, {row.Xggxh}, {row.Xsccj}, {string.Empty}, {0m}, {string.Empty}, {row.Xwzdh}, {row.Xlx}, {1}, {row.Xktlx})");
             }
 
             if (unitCount > 0 && quotation.dqzt == 1)
@@ -2746,11 +2911,12 @@ WHERE fabh = {fabh}
                 var currentUnitCode = unitSeq.ToString("D4", CultureInfo.InvariantCulture);
                 var unitNodeName = treeNodeNames[treeIndex];
                 treeIndex += 1;
+                var limitedUnitName = BjbImportFieldLimits.Limit(unitNodeName, BjbImportFieldLimits.XMc);
 
                 result.Add(new BjbWriteRow
                 {
                     Xbm = currentUnitCode,
-                    Xmc = BjbImportFieldLimits.Limit(unitNodeName, BjbImportFieldLimits.XMc),
+                    Xmc = limitedUnitName,
                     Xggxh = string.Empty,
                     Xsccj = string.Empty,
                     Xdj = 0m,
@@ -2758,7 +2924,8 @@ WHERE fabh = {fabh}
                     XbjDj = 0m,
                     XbjbBj = 0m,
                     XbjbDj = 0m,
-                    Xlx = 1
+                    Xlx = 1,
+                    Xktlx = BjbKtlxHelper.InferFromUnitName(limitedUnitName)
                 });
 
                 for (var nodeIdx = 0; nodeIdx < level2Nodes.Count; nodeIdx++)
@@ -2785,29 +2952,6 @@ WHERE fabh = {fabh}
                         XbjDj = component.Price,
                         XbjbBj = component.Price,
                         XbjbDj = component.Price,
-                        Xlx = 11
-                    });
-                }
-
-                // 每个控制柜器件下末尾追加「柜体」（Excel 已含同名则跳过），供壳体规格同步等使用。
-                var hasCabinetBody = sourceUnit.Components.Any(c =>
-                    string.Equals((c.Name ?? string.Empty).Trim(), "柜体", StringComparison.OrdinalIgnoreCase));
-                if (!hasCabinetBody)
-                {
-                    componentSeq += 1;
-                    result.Add(new BjbWriteRow
-                    {
-                        Xbm = $"{currentUnitCode}0001{componentSeq.ToString("D4", CultureInfo.InvariantCulture)}",
-                        Xmc = "柜体",
-                        Xggxh = string.Empty,
-                        Xdw = BjbImportFieldLimits.Limit("台", BjbImportFieldLimits.XDw),
-                        Xsccj = string.Empty,
-                        Xwzdh = string.Empty,
-                        Xdj = 0m,
-                        Xsl = 1m,
-                        XbjDj = 0m,
-                        XbjbBj = 0m,
-                        XbjbDj = 0m,
                         Xlx = 11
                     });
                 }
@@ -4201,6 +4345,8 @@ internal class BjbWriteRow
     public decimal XbjbBj { get; set; }
     public decimal XbjbDj { get; set; }
     public int Xlx { get; set; }
+    /// <summary>柜体类型；仅 Level 1 写入推断值，L2/L3 为 null。</summary>
+    public int? Xktlx { get; set; }
 }
 
 internal class SourceUnitBlock
@@ -4272,4 +4418,13 @@ public class LeafItemUpdateRow
     public decimal Qty { get; set; }
     public decimal FloatRate { get; set; }
     public string? Vendor { get; set; }
+
+    /// <summary>Level1 柜码（4 位）；与 UpdateKtlx 一起用于写 x_ktlx。</summary>
+    public string? CabinetCode { get; set; }
+
+    /// <summary>柜体类型 1–5；null 表示清空。</summary>
+    public int? Ktlx { get; set; }
+
+    /// <summary>为 true 时更新对应柜的 x_ktlx（允许 Ktlx=null 清空）。</summary>
+    public bool UpdateKtlx { get; set; }
 }

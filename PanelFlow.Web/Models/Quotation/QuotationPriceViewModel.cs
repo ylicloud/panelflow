@@ -23,4 +23,19 @@ public class QuotationPriceViewModel
     /// 是否为只读详情页（Details 与 FillPrice 共用模板时设为 true）。
     /// </summary>
     public bool IsReadOnlyView { get; set; }
+
+    /// <summary>柜体类型数量：控制柜</summary>
+    public int KtlxCabinetCount { get; set; }
+
+    /// <summary>柜体类型数量：操作台</summary>
+    public int KtlxConsoleCount { get; set; }
+
+    /// <summary>柜体类型数量：操作箱</summary>
+    public int KtlxBoxCount { get; set; }
+
+    /// <summary>柜体类型数量：操作盒</summary>
+    public int KtlxCaseCount { get; set; }
+
+    /// <summary>柜体类型数量：其他（仅 &gt;0 时展示）</summary>
+    public int KtlxOtherCount { get; set; }
 }

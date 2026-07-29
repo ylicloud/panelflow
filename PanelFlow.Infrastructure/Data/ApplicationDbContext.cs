@@ -180,6 +180,7 @@ public class ApplicationDbContext : DbContext
             entity.Property(e => e.x_bjb_dj).HasColumnName("x_bjb_dj").HasColumnType("numeric(18,4)");
             entity.Property(e => e.x_bjb_bj).HasColumnName("x_bjb_bj").HasColumnType("numeric(18,4)");
             entity.Property(e => e.x_lx).HasColumnName("x_lx");
+            entity.Property(e => e.x_ktlx).HasColumnName("x_ktlx");
             entity.Property(e => e.x_bjb_datetime).HasColumnName("x_bjb_datetime").HasColumnType("datetime");
         });
 

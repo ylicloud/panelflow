@@ -11,7 +11,8 @@ alwaysApply: false
 
 # BJB 表核心规则（报价表明细）
 
-完整说明见 **[Docs/database/bjb-structure.md](../../Docs/database/bjb-structure.md)**。涉及 `BJB` / `x_bm` / 报价树 / 填价 / 导入时**必须先读该文档**。
+完整说明见 **[Docs/database/bjb-structure.md](../../Docs/database/bjb-structure.md)**。涉及 `BJB` / `x_bm` / 报价树 / 填价 / 导入时**必须先读该文档**。  
+柜体类型（柜/台/箱/盒）见 **[Docs/database/bjb-x-ktlx-design.md](../../Docs/database/bjb-x-ktlx-design.md)**。
 
 ## 表与关联
 
@@ -36,6 +37,14 @@ alwaysApply: false
 - Level 2 其他：辅料 `12`、壳体 `13`、安装 `14`、包装 `15` 等
 - Level 3 元件行：`x_lx = 11`（填价进度、历史价、自动填价口径）
 
+## x_ktlx 柜体类型（仅 Level 1）
+
+- 可空 `int`：`1` 控制柜 / `2` 操作台 / `3` 操作箱 / `4` 操作盒 / `5` 其他 / `NULL` 非实体或不适用
+- 只写在 4 位 Level 1 业务行；L2/L3、`0`/`9999` 保持 `NULL`
+- 导入实体单元：按 Level 1 `x_mc` 推断（末字柜/`+P`→1；末字台/`+T`→2；末字箱/`+XB`|`+B`→3；末字盒→4；否则→5）；费用项 `NULL`；结构重编码须保留该字段
+- 完整规则见 [bjb-x-ktlx-design.md](../../Docs/database/bjb-x-ktlx-design.md) §5.1
+- Level 1 仍用 `x_lx = 1`，**不用** `x_lx` 区分柜/台/箱/盒
+
 ## 填价 UI 对应
 
 - 点 **控制柜（有 L2 子行）** → 展示该柜 **8 位附加费用项**（无 12 位子行的 L2 行）
@@ -50,4 +59,5 @@ alwaysApply: false
 ## 禁止
 
 - 破坏 `x_bm` 4/8/12 分层规则或随意改 `x_lx` 语义
-- 结构维护写回时清零已有计价字段（只改 `x_bm`/`x_mc`/`x_lx` 等结构字段）
+- 用 `x_bm` 位段或 `x_lx` 编码柜/台/箱/盒（须用 `x_ktlx`）
+- 结构维护写回时清零已有计价字段或 `x_ktlx`（只改 `x_bm`/`x_mc`/`x_lx` 等结构字段）

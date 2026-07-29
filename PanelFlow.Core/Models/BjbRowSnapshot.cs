@@ -24,4 +24,7 @@ public class BjbRowSnapshot
     public string Xbz { get; set; } = string.Empty;
     public string Xwzdh { get; set; } = string.Empty;
     public int Xcgf { get; set; } = 1;
+
+    /// <summary>柜体类型；仅 Level 1 实体单元有值，费用项与 L2/L3 为 null。</summary>
+    public int? Xktlx { get; set; }
 }
