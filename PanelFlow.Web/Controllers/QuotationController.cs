@@ -2375,7 +2375,7 @@ INSERT INTO BJB
 (fabh, x_bm, x_mc, x_dw, x_dj, x_fdds, x_sl, x_bj_fdds, x_bj_dj, x_bjb_bj, x_bjb_dj,
  x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf)
 VALUES
-({fabh}, {xbm}, {row.Xmc}, {string.Empty}, {row.Xdj}, {row.Xfdds}, {row.Xsl}, {0m}, {row.XbjDj}, {row.XbjbBj}, {row.XbjbDj},
+({fabh}, {xbm}, {row.Xmc}, {row.Xdw}, {row.Xdj}, {row.Xfdds}, {row.Xsl}, {0m}, {row.XbjDj}, {row.XbjbBj}, {row.XbjbDj},
  {importTime}, {0m}, {0m}, {string.Empty}, {row.Xggxh}, {row.Xsccj}, {string.Empty}, {0m}, {string.Empty}, {row.Xwzdh}, {row.Xlx}, {1})");
                 }
 
@@ -2398,7 +2398,7 @@ INSERT INTO BJB
 (fabh, x_bm, x_mc, x_dw, x_dj, x_fdds, x_sl, x_bj_fdds, x_bj_dj, x_bjb_bj, x_bjb_dj,
  x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf)
 VALUES
-({fabh}, {xbm}, {row.Xmc}, {string.Empty}, {row.Xdj}, {row.Xfdds}, {row.Xsl}, {0m}, {row.XbjDj}, {row.XbjbBj}, {row.XbjbDj},
+({fabh}, {xbm}, {row.Xmc}, {row.Xdw}, {row.Xdj}, {row.Xfdds}, {row.Xsl}, {0m}, {row.XbjDj}, {row.XbjbBj}, {row.XbjbDj},
  {importTime}, {0m}, {0m}, {string.Empty}, {row.Xggxh}, {row.Xsccj}, {string.Empty}, {0m}, {string.Empty}, {row.Xwzdh}, {row.Xlx}, {1})");
             }
 
@@ -2700,15 +2700,19 @@ WHERE fabh = {fabh}
     /// 导入时为每个控制柜固定插入的第 2 级默认节点（与历史 PB 行为等价）。
     /// 当未传入字典默认列表时作为回退，保证编码顺序：器件固定首位（其下挂 12 位元件）。
     /// </summary>
-    private static readonly IReadOnlyList<(string Name, int Xlx)> FallbackDefaultLevel2Nodes =
+    private static readonly IReadOnlyList<DefaultImportLevel2Item> FallbackDefaultLevel2Nodes =
     [
-        ("器件", 1), ("辅料", 12), ("壳体", 13), ("安装", 14), ("包装", 15)
+        new() { Name = "器件", Xlx = 1, Amount = 1m },
+        new() { Name = "辅料", Xlx = 12, Amount = 1m },
+        new() { Name = "壳体", Xlx = 13, Amount = 1m },
+        new() { Name = "安装", Xlx = 14, Amount = 1m },
+        new() { Name = "包装", Xlx = 15, Amount = 1m }
     ];
 
     internal static List<BjbWriteRow> BuildRowsFromTable(
         List<List<string?>> tableRows,
         List<string> treeNodeNames,
-        IReadOnlyList<(string Name, int Xlx)>? defaultLevel2Nodes = null,
+        IReadOnlyList<DefaultImportLevel2Item>? defaultLevel2Nodes = null,
         int startUnitSeq = 0)
     {
         var level2Nodes = defaultLevel2Nodes is { Count: > 0 }
@@ -2760,7 +2764,7 @@ WHERE fabh = {fabh}
                 for (var nodeIdx = 0; nodeIdx < level2Nodes.Count; nodeIdx++)
                 {
                     var suffix = (nodeIdx + 1).ToString("D4", CultureInfo.InvariantCulture);
-                    result.Add(CreateFixedNode(currentUnitCode, suffix, level2Nodes[nodeIdx].Name, level2Nodes[nodeIdx].Xlx));
+                    result.Add(CreateFixedNode(currentUnitCode, suffix, level2Nodes[nodeIdx]));
                 }
 
                 var componentSeq = 0;
@@ -2920,20 +2924,23 @@ WHERE fabh = {fabh}
                 : 0m;
     }
 
-    private static BjbWriteRow CreateFixedNode(string unitCode, string suffix, string name, int type)
+    private static BjbWriteRow CreateFixedNode(string unitCode, string suffix, DefaultImportLevel2Item item)
     {
+        // 与结构维护挂入口径一致：数量为 0 时按 1 写入，避免附加费用项数量全 0。
+        var amount = item.Amount > 0 ? item.Amount : 1m;
         return new BjbWriteRow
         {
             Xbm = $"{unitCode}{suffix}",
-            Xmc = BjbImportFieldLimits.Limit(name, BjbImportFieldLimits.XMc),
-            Xggxh = string.Empty,
+            Xmc = BjbImportFieldLimits.Limit(item.Name, BjbImportFieldLimits.XMc),
+            Xggxh = BjbImportFieldLimits.Limit(item.Ggxh, BjbImportFieldLimits.XGgxh),
+            Xdw = BjbImportFieldLimits.Limit(item.DefaultUnit, BjbImportFieldLimits.XDw),
             Xsccj = string.Empty,
             Xdj = 0m,
-            Xsl = 0m,
+            Xsl = amount,
             XbjDj = 0m,
             XbjbBj = 0m,
             XbjbDj = 0m,
-            Xlx = type
+            Xlx = item.Xlx
         };
     }
 
@@ -4161,6 +4168,7 @@ internal class BjbWriteRow
     public string Xbm { get; set; } = string.Empty;
     public string Xmc { get; set; } = string.Empty;
     public string Xggxh { get; set; } = string.Empty;
+    public string Xdw { get; set; } = string.Empty;
     public string Xsccj { get; set; } = string.Empty;
     public string Xwzdh { get; set; } = string.Empty;
     public decimal Xdj { get; set; }

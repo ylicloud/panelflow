@@ -188,16 +188,30 @@ public class ElementDictService : IElementDictService
         return (true, "顺序已保存");
     }
 
-    public async Task<IReadOnlyList<(string Name, int Xlx)>> GetDefaultImportLevel2Async()
+    public async Task<IReadOnlyList<DefaultImportLevel2Item>> GetDefaultImportLevel2Async()
     {
         var items = await _db.StdElementDicts.AsNoTracking()
             .Where(x => x.Level == 2 && x.IsEnabled && x.IsDefaultOnImport)
             .OrderBy(x => x.SortOrder)
             .ThenBy(x => x.Id)
-            .Select(x => new { x.Name, x.Xlx })
+            .Select(x => new
+            {
+                x.Name,
+                x.Xlx,
+                x.Ggxh,
+                x.DefaultUnit,
+                x.Amount
+            })
             .ToListAsync();
 
-        return items.Select(x => (x.Name.Trim(), x.Xlx)).ToList();
+        return items.Select(x => new DefaultImportLevel2Item
+        {
+            Name = (x.Name ?? string.Empty).Trim(),
+            Xlx = x.Xlx,
+            Ggxh = (x.Ggxh ?? string.Empty).Trim(),
+            DefaultUnit = (x.DefaultUnit ?? string.Empty).Trim(),
+            Amount = x.Amount
+        }).ToList();
     }
 
     private static ElementDictDto ToDto(StdElementDict e) => new()

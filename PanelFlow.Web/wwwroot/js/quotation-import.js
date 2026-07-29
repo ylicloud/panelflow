@@ -395,6 +395,10 @@
     const exportPlanExcelBtn = document.getElementById("export-plan-excel-btn");
     const savePlanBtn = document.getElementById("save-plan-btn");
     const excelInput = document.getElementById("excel-file-input");
+    const currentExcelFileEl = document.getElementById("current-excel-file");
+    const currentExcelFileTextEl = document.getElementById("current-excel-file-text");
+    /** 本页会话内成功打开 Excel 的次数（便于区分连续导入第几个文件） */
+    let excelOpenCount = 0;
     const uploadForm = document.getElementById("excel-upload-form");
     const saveBusyEl = document.getElementById("oa-save-busy");
     const saveBusyProgressEl = document.getElementById("oa-save-busy-progress");
@@ -1353,11 +1357,47 @@
         }
     });
 
+    /**
+     * 浏览器出于安全限制通常不提供真实本地路径，仅有文件名；
+     * Electron 等环境可能有 file.path；input.value 常为 C:\fakepath\name。
+     */
+    const resolveSelectedFileDisplay = (file) => {
+        const name = (file && file.name ? file.name : "").trim();
+        const nativePath = file && typeof file.path === "string" ? file.path.trim() : "";
+        if (nativePath) {
+            return nativePath;
+        }
+        const inputVal = (excelInput && excelInput.value ? excelInput.value : "").trim();
+        if (inputVal && !/fakepath/i.test(inputVal)) {
+            return inputVal;
+        }
+        return name || "（未命名文件）";
+    };
+
+    const showCurrentExcelFile = (file, { countAsOpened } = { countAsOpened: false }) => {
+        if (!currentExcelFileEl || !currentExcelFileTextEl || !file) {
+            return;
+        }
+        if (countAsOpened) {
+            excelOpenCount += 1;
+        }
+        const display = resolveSelectedFileDisplay(file);
+        currentExcelFileTextEl.textContent = excelOpenCount > 0
+            ? `第 ${excelOpenCount} 个 · ${display}`
+            : display;
+        currentExcelFileEl.title = display;
+        currentExcelFileEl.classList.remove("d-none");
+    };
+
     excelInput.addEventListener("change", async () => {
         const file = excelInput.files && excelInput.files[0];
         if (!file) {
             return;
         }
+
+        // 须在清空 input 前记下显示名（finally 会重置 value 以便再次选同一文件）
+        const fileForDisplay = file;
+        showCurrentExcelFile(fileForDisplay, { countAsOpened: false });
 
         setInfo("正在读取 Excel...", "info");
         const formData = new FormData();
@@ -1380,8 +1420,10 @@
             state.hasCheckPassed = false;
             resetPreviewState();
             applyButtonStates();
+            showCurrentExcelFile(fileForDisplay, { countAsOpened: true });
             const limitHint = result.reachedLimit ? "（已达到 5000 行上限）" : "";
-            setInfo(`已加载 ${rows.length} 行数据${limitHint}`, "success");
+            const fileHint = resolveSelectedFileDisplay(fileForDisplay);
+            setInfo(`已加载 ${rows.length} 行数据${limitHint}（来自：${fileHint}）`, "success");
         } catch (error) {
             const message = error instanceof Error ? error.message : "Excel 读取失败";
             setInfo(message, "error");

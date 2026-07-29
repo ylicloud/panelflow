@@ -20,6 +20,9 @@ internal static class BjbImportFieldLimits
     /// <summary>x_ggxh char(50)</summary>
     public const int XGgxh = 50;
 
+    /// <summary>x_dw char(10)</summary>
+    public const int XDw = 10;
+
     /// <summary>x_sccj char(50)</summary>
     public const int XSccj = 50;
 

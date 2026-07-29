@@ -30,6 +30,35 @@
     margin-bottom: 0.75rem;
 }
 
+.oa-import-file-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.5rem;
+    padding: 0.4rem 0.75rem;
+    margin-bottom: 0.75rem;
+    background: #f8faf8;
+    border: 1px solid #dce8dc;
+    border-radius: 8px;
+    font-size: 0.875rem;
+    color: #334;
+}
+
+.oa-import-file-bar.d-none {
+    display: none !important;
+}
+
+.oa-import-file-label {
+    color: #667;
+    flex-shrink: 0;
+}
+
+.oa-import-file-text {
+    font-weight: 600;
+    color: #1a3d1a;
+    word-break: break-all;
+}
+
 /* ---------- 双栏工作区 ---------- */
 .oa-import-workspace {
     display: flex;

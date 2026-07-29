@@ -27,7 +27,7 @@ public interface IElementDictService
 
     /// <summary>
     /// 获取导入时默认写入的第2级节点(IsDefaultOnImport=1 且 IsEnabled=1，按 SortOrder)。
-    /// 供 SavePlan 生成控制柜下固定分类节点使用。
+    /// 含名称、类型、规格、单位、数量，供 SavePlan 写入 BJB。
     /// </summary>
-    Task<IReadOnlyList<(string Name, int Xlx)>> GetDefaultImportLevel2Async();
+    Task<IReadOnlyList<DefaultImportLevel2Item>> GetDefaultImportLevel2Async();
 }
