@@ -28,7 +28,10 @@ public class QuotationService : IQuotationService
             join c0 in _db.KhylbCustomers.AsNoTracking()
                 on q.khbh.Trim() equals c0.gsbh into cg
             from c in cg.DefaultIfEmpty()
-            select new { q, c };
+            join ct0 in _db.KhylbCustomerContacts.AsNoTracking()
+                on q.contact_id equals ct0.Id into ctg
+            from ct in ctg.DefaultIfEmpty()
+            select new { q, c, ct };
 
         if (!includeHistory)
         {
@@ -69,6 +72,7 @@ public class QuotationService : IQuotationService
                 CustomerNo = (x.q.khbh ?? string.Empty).Trim(),
                 CustomerName = BuildCustomerName(x.c),
                 ContactId = x.q.contact_id,
+                ContactName = x.ct == null ? string.Empty : (x.ct.lxr ?? string.Empty).Trim(),
                 PlanType = x.q.falx,
                 CurrentStatus = x.q.dqzt
             })

@@ -88,6 +88,7 @@
                 <th>报价单名称</th>
                 <th>客户编号</th>
                 <th>客户名称</th>
+                <th>联系人</th>
                 <th>当前状态</th>
                 <th>报价人</th>
                 <th class="text-center" style="width: 240px;">操作</th>
@@ -97,7 +98,7 @@
             @if (Model.Items.Count == 0)
             {
                 <tr>
-                    <td colspan="8" class="text-center text-muted py-4">暂无报价单数据</td>
+                    <td colspan="9" class="text-center text-muted py-4">暂无报价单数据</td>
                 </tr>
             }
             else
@@ -115,6 +116,7 @@
                         <td>@(string.IsNullOrWhiteSpace(item.QuotationName) ? "—" : item.QuotationName)</td>
                         <td>@(string.IsNullOrWhiteSpace(item.CustomerNo) ? "—" : item.CustomerNo)</td>
                         <td>@(string.IsNullOrWhiteSpace(item.CustomerName) ? "—" : item.CustomerName)</td>
+                        <td>@(string.IsNullOrWhiteSpace(item.ContactName) ? "—" : item.ContactName)</td>
                         <td>
                             @if (IsEstablished(item.CurrentStatus))
                             {
@@ -198,6 +200,7 @@
                 <div class="small text-muted">报价单名称：@(string.IsNullOrWhiteSpace(item.QuotationName) ? "—" : item.QuotationName)</div>
                 <div class="small text-muted">客户编号：@(string.IsNullOrWhiteSpace(item.CustomerNo) ? "—" : item.CustomerNo)</div>
                 <div class="small text-muted">客户名称：@(string.IsNullOrWhiteSpace(item.CustomerName) ? "—" : item.CustomerName)</div>
+                <div class="small text-muted">联系人：@(string.IsNullOrWhiteSpace(item.ContactName) ? "—" : item.ContactName)</div>
                 <div class="small text-muted">
                     当前状态：
                     @if (IsEstablished(item.CurrentStatus))
