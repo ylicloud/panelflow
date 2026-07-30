@@ -3003,11 +3003,37 @@
         el.textContent = text;
     };
 
+    const toAttrPhysicalRow = (visualRow) => {
+        if (!hotAttr || typeof hotAttr.toPhysicalRow !== "function") return visualRow;
+        const p = hotAttr.toPhysicalRow(visualRow);
+        return (p == null || p < 0) ? visualRow : p;
+    };
+
+    const toAttrVisualRow = (physicalRow) => {
+        if (!hotAttr || typeof hotAttr.toVisualRow !== "function") return physicalRow;
+        const v = hotAttr.toVisualRow(physicalRow);
+        return (v == null || v < 0) ? physicalRow : v;
+    };
+
+    const clearAttrColumnSort = () => {
+        if (!hotAttr || typeof hotAttr.getPlugin !== "function") return;
+        const plugin = hotAttr.getPlugin("columnSorting");
+        if (plugin && typeof plugin.clearSort === "function" && plugin.getSortConfig()?.length) {
+            plugin.clearSort();
+        }
+    };
+
     const initHotAttr = () => {
         if (!hotAttrContainer || typeof Handsontable === "undefined") return;
         if (hotAttr) { hotAttr.destroy(); hotAttr = null; }
 
-        const cols = getAttrColumns();
+        const cols = getAttrColumns().map((c) => {
+            // 金额列为计算列，不参与排序
+            if (c.data === "_amount") {
+                return { ...c, columnSorting: { headerAction: false, indicator: false } };
+            }
+            return c;
+        });
         hotAttr = new Handsontable(hotAttrContainer, {
             licenseKey: attrLicenseKey,
             data: [],
@@ -3022,8 +3048,14 @@
             manualColumnResize: true,
             fillHandle: true,
             copyPaste: true,
+            columnSorting: {
+                indicator: true,
+                headerAction: true,
+                sortEmptyCells: true
+            },
             cells(row, col) {
-                const rowData = this.instance.getSourceDataAtRow(row);
+                const physicalRow = toAttrPhysicalRow(row);
+                const rowData = this.instance.getSourceDataAtRow(physicalRow);
                 const housing = isHousingAttrView();
                 const ktlxColIndex = housing ? 1 : -1;
                 const priceColIndex = housing ? 4 : 3;
@@ -3045,11 +3077,11 @@
             },
             afterChange(changes, source) {
                 if (!changes || source === "loadData" || globalReadOnly) return;
-                // 同步 ktlxLabel → x_ktlx，便于本地计数
+                // 同步 ktlxLabel → x_ktlx（afterChange 的 row 为视觉行号，需转物理行）
                 if (isHousingAttrView()) {
                     changes.forEach(([row, prop, , newVal]) => {
                         if (prop !== "ktlxLabel") return;
-                        const rowData = hotAttr.getSourceDataAtRow(row);
+                        const rowData = hotAttr.getSourceDataAtRow(toAttrPhysicalRow(row));
                         if (!rowData) return;
                         const label = (newVal == null ? "" : String(newVal)).trim();
                         rowData.ktlxLabel = label;
@@ -3079,13 +3111,20 @@
             });
             if (!hotAttr) initHotAttr();
             else {
-                const cols = getAttrColumns();
+                clearAttrColumnSort();
+                const cols = getAttrColumns().map((c) => {
+                    if (c.data === "_amount") {
+                        return { ...c, columnSorting: { headerAction: false, indicator: false } };
+                    }
+                    return c;
+                });
                 hotAttr.updateSettings({
                     columns: cols,
                     colHeaders: cols.map(c => c.title)
                 });
             }
             hotAttr.loadData(currentAttrData);
+            clearAttrColumnSort();
             requestAnimationFrame(() => {
                 hotAttr.updateSettings({ height: calcAttrTableHeight() });
                 hotAttr.render();
@@ -3201,10 +3240,11 @@
                 const specEmpty = !(row.x_ggxh || "").trim();
                 const priceZero = (parseFloat(row.x_bj_dj) || 0) === 0;
                 if (specEmpty || priceZero) {
-                    if (specEmpty) changes.push([rowIdx, "x_ggxh", template.x_ggxh]);
-                    if (priceZero) changes.push([rowIdx, "x_bj_dj", template.x_bj_dj]);
-                    if (!(row.x_dw || "").trim()) changes.push([rowIdx, "x_dw", template.x_dw]);
-                    if (!(row.x_sccj || "").trim()) changes.push([rowIdx, "x_sccj", template.x_sccj]);
+                    const visualRow = toAttrVisualRow(rowIdx);
+                    if (specEmpty) changes.push([visualRow, "x_ggxh", template.x_ggxh]);
+                    if (priceZero) changes.push([visualRow, "x_bj_dj", template.x_bj_dj]);
+                    if (!(row.x_dw || "").trim()) changes.push([visualRow, "x_dw", template.x_dw]);
+                    if (!(row.x_sccj || "").trim()) changes.push([visualRow, "x_sccj", template.x_sccj]);
                     filledCount++;
                 }
             });
@@ -3267,7 +3307,7 @@
                     rangeErrors.push(`${cab}：${spec} → ${parsed.rangeIssues.join("；")}`);
                 }
                 if (parsed.normalized !== spec) {
-                    normalizeChanges.push([rowIdx, "x_ggxh", parsed.normalized]);
+                    normalizeChanges.push([toAttrVisualRow(rowIdx), "x_ggxh", parsed.normalized]);
                 }
             });
 
