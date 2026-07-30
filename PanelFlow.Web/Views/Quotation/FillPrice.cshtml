@@ -141,7 +141,7 @@
                 <button id="view-cabinet-btn" type="button" class="btn btn-primary" title="按控制柜查看">
                     <i class="bi bi-grid-1x2 me-1"></i>柜体视图
                 </button>
-                <button id="view-attr-btn" type="button" class="btn btn-outline-primary" title="@(isReadOnly ? "按属性跨柜查看" : "按属性跨柜批量填写")">
+                <button id="view-attr-btn" type="button" class="btn btn-outline-primary" title="@(isReadOnly ? "按属性跨柜查看" : "按属性跨柜填写")">
                     <i class="bi bi-table me-1"></i>属性视图
                 </button>
             </div>
@@ -217,7 +217,7 @@
 else
 {
     <div id="page-info-bar" class="alert alert-info py-2 px-3 small mb-2">
-        提示：柜体视图 — 点击控制柜填写附加费用项，点击「器件」填写元件明细；属性视图 — 按属性跨柜批量填写；点击根节点可查看项目元件汇总。
+        提示：柜体视图 — 点击控制柜填写附加费用项，点击「器件」填写元件明细；属性视图 — 按属性跨柜填写；点击根节点可查看项目元件汇总。
     </div>
 }
 
@@ -430,10 +430,6 @@ else
                                 title="确认规格为高*宽*深 → 检查范围 → 规范化分隔符 → 同步到器件下柜/台/箱/盒（单价0）"
                                 data-sync-url="@Url.Action("SyncHousingSpecToCabinetBody", "Quotation")">
                             <i class="bi bi-arrow-left-right me-1"></i>同步壳体尺寸
-                        </button>
-                        <button id="batch-fill-btn" type="button" class="btn btn-sm btn-outline-success d-none"
-                                title="以首个有规格且单价>0的行为模板，批量填充所有空行">
-                            <i class="bi bi-arrow-down-circle me-1"></i>批量填写
                         </button>
                     }
                 </div>

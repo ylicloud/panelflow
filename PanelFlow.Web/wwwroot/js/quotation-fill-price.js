@@ -2548,7 +2548,6 @@
     const additionalItemsCount = document.getElementById("additional-items-count");
     const hotAdditionalContainer = document.getElementById("hot-additional-container");
     const hotAttrContainer = document.getElementById("hot-attr-container");
-    const batchFillBtn = document.getElementById("batch-fill-btn");
     const syncHousingSpecBtn = document.getElementById("sync-housing-spec-btn");
     const attrNodeLabelEl = document.getElementById("attr-node-label");
     const attrNodeTotalEl = document.getElementById("attr-node-total");
@@ -3131,7 +3130,6 @@
             });
             if (attrNodeLabelEl) attrNodeLabelEl.textContent = attrName || `属性 ${xlx}`;
             updateAttrTotal();
-            if (batchFillBtn) batchFillBtn.classList.remove("d-none");
             // 仅「壳体」(x_lx=13) 显示同步尺寸按钮与壳体类型提示
             if (syncHousingSpecBtn) {
                 syncHousingSpecBtn.classList.toggle("d-none", xlx !== 13 && attrName !== "壳体");
@@ -3215,55 +3213,6 @@
         });
         attrNodeTotalEl.textContent = "¥" + total.toFixed(2);
     };
-
-    // ── 批量填写按钮 ──
-    if (batchFillBtn) {
-        batchFillBtn.addEventListener("click", () => {
-            if (!hotAttr) return;
-            const sourceData = hotAttr.getSourceData();
-
-            // 找到首个有规格且单价>0的非占位行作为模板
-            const template = sourceData.find(row =>
-                row && !row.isPlaceholder && row.x_bm
-                && (row.x_ggxh || "").trim() !== ""
-                && (parseFloat(row.x_bj_dj) || 0) > 0
-            );
-            if (!template) {
-                alert("未找到可用模板行（需有规格型号且单价 > 0）");
-                return;
-            }
-
-            let filledCount = 0;
-            const changes = [];
-            sourceData.forEach((row, rowIdx) => {
-                if (!row || row.isPlaceholder || !row.x_bm) return;
-                const specEmpty = !(row.x_ggxh || "").trim();
-                const priceZero = (parseFloat(row.x_bj_dj) || 0) === 0;
-                if (specEmpty || priceZero) {
-                    const visualRow = toAttrVisualRow(rowIdx);
-                    if (specEmpty) changes.push([visualRow, "x_ggxh", template.x_ggxh]);
-                    if (priceZero) changes.push([visualRow, "x_bj_dj", template.x_bj_dj]);
-                    if (!(row.x_dw || "").trim()) changes.push([visualRow, "x_dw", template.x_dw]);
-                    if (!(row.x_sccj || "").trim()) changes.push([visualRow, "x_sccj", template.x_sccj]);
-                    filledCount++;
-                }
-            });
-
-            if (changes.length === 0) {
-                alert("所有行均已填写，无需批量填充。");
-                return;
-            }
-
-            hotAttr.setDataAtRowProp(changes, "batchFill");
-            clearTimeout(attrSaveTimer);
-            attrSaveTimer = setTimeout(() => saveAttrItems(), 600);
-            updateAttrTotal();
-            if (infoBarEl) {
-                infoBarEl.textContent = `已批量填写 ${filledCount} 行`;
-                infoBarEl.className = "alert alert-success py-2 px-3 small mb-2";
-            }
-        });
-    }
 
     // ── 同步壳体尺寸 → 校验/规范化 → 器件下柜/台/箱/盒元件 ──
     if (syncHousingSpecBtn) {
