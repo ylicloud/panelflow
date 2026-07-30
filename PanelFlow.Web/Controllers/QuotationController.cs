@@ -934,17 +934,51 @@ public class QuotationController : Controller
         try
         {
             var ktlxUpdated = false;
+            var isHousingAttr = request.AttributeXlx == 13;
             foreach (var item in request.Items)
             {
                 var code = (item.Code ?? string.Empty).Trim();
                 if (!string.IsNullOrWhiteSpace(code))
                 {
                     // BJB 历史列多为 NOT NULL 的 char；未填时写空格，避免 UPDATE 写入 NULL 失败
-                    var spec = string.IsNullOrWhiteSpace(item.Spec) ? " " : item.Spec.Trim();
+                    var rawSpec = string.IsNullOrWhiteSpace(item.Spec) ? " " : item.Spec.Trim();
                     var unit = string.IsNullOrWhiteSpace(item.Unit) ? " " : item.Unit.Trim();
                     var vendor = string.IsNullOrWhiteSpace(item.Vendor) ? " " : item.Vendor.Trim();
                     var dj = item.Price * (1 + (item.FloatRate) / 100m);
-                    await _db.Database.ExecuteSqlInterpolatedAsync($@"
+
+                    // 壳体属性：可解析则写规范化尺寸到 x_ggxh / x_wzdh（尺寸指纹，非 SpecNormalizer）
+                    string spec = rawSpec;
+                    string? housingWzdh = null;
+                    if (isHousingAttr && code.Length == 8)
+                    {
+                        var normalized = HousingDimensionHelper.TryNormalize(rawSpec);
+                        if (normalized != null)
+                        {
+                            spec = normalized;
+                            housingWzdh = normalized;
+                        }
+                    }
+
+                    if (housingWzdh != null)
+                    {
+                        await _db.Database.ExecuteSqlInterpolatedAsync($@"
+UPDATE BJB SET
+    x_ggxh      = {spec},
+    x_wzdh      = {housingWzdh},
+    x_dw        = {unit},
+    x_bj_dj     = {item.Price},
+    x_bjb_dj    = {item.Price},
+    x_bjb_bj    = {item.Price},
+    x_sl        = {item.Qty},
+    x_fdds      = {item.FloatRate},
+    x_sccj      = {vendor},
+    x_dj        = {dj}
+WHERE fabh = {quotationNo}
+  AND LTRIM(RTRIM(x_bm)) = {code}");
+                    }
+                    else
+                    {
+                        await _db.Database.ExecuteSqlInterpolatedAsync($@"
 UPDATE BJB SET
     x_ggxh      = {spec},
     x_dw        = {unit},
@@ -957,6 +991,7 @@ UPDATE BJB SET
     x_dj        = {dj}
 WHERE fabh = {quotationNo}
   AND LTRIM(RTRIM(x_bm)) = {code}");
+                    }
                 }
 
                 // Level1 柜体类型：有 4 位柜码且显式要求更新时写入 x_ktlx
@@ -1158,17 +1193,19 @@ WHERE fabh = {quotationNo}
                 var unit = string.IsNullOrWhiteSpace(housing.Unit) ? " " : housing.Unit.Trim();
                 var vendor = string.IsNullOrWhiteSpace(housing.Vendor) ? " " : housing.Vendor.Trim();
                 var qty = housing.Qty ?? 0m;
-                var wzdh = SpecNormalizer.Normalize(spec);
+                // 壳体 L2 指纹 = 规范化尺寸（含 *），勿用 SpecNormalizer（会去掉 *）
+                var housingWzdh = spec;
+                // L3 柜/台/箱/盒元件仍走元件指纹口径
+                var elementWzdh = SpecNormalizer.Normalize(spec);
 
-                // 写回 L2 壳体规格为规范格式
-                if (!string.Equals(housing.Spec.Trim(), spec, StringComparison.Ordinal))
-                {
-                    await _db.Database.ExecuteSqlInterpolatedAsync($@"
-UPDATE BJB SET x_ggxh = {spec}, x_wzdh = {wzdh}
+                // 写回 L2 壳体规格与尺寸指纹（即使规格已规范，也补齐 x_wzdh）
+                var housingSpecChanged = !string.Equals(housing.Spec.Trim(), spec, StringComparison.Ordinal);
+                await _db.Database.ExecuteSqlInterpolatedAsync($@"
+UPDATE BJB SET x_ggxh = {spec}, x_wzdh = {housingWzdh}
 WHERE fabh = {quotationNo}
   AND LTRIM(RTRIM(x_bm)) = {housing.Code}");
+                if (housingSpecChanged)
                     normalizedHousing++;
-                }
 
                 var devicePrefix = cabinetCode + "0001";
                 var deviceComponents = rows
@@ -1200,7 +1237,7 @@ UPDATE BJB SET
     x_dw     = {unit},
     x_sl     = {qty},
     x_sccj   = {vendor},
-    x_wzdh   = {wzdh},
+    x_wzdh   = {elementWzdh},
     x_bj_dj  = 0,
     x_bjb_dj = 0,
     x_bjb_bj = 0,
@@ -1231,7 +1268,7 @@ INSERT INTO BJB
  x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf, x_ktlx)
 VALUES
 ({quotationNo}, {newCode}, {shortName}, {unit}, {0m}, {0m}, {qty}, {0m}, {0m}, {0m}, {0m},
- NULL, {0m}, {0m}, {string.Empty}, {spec}, {vendor}, {string.Empty}, {0m}, {string.Empty}, {wzdh}, {11}, {1}, {null})");
+ NULL, {0m}, {0m}, {string.Empty}, {spec}, {vendor}, {string.Empty}, {0m}, {string.Empty}, {elementWzdh}, {11}, {1}, {null})");
                     inserted++;
                 }
             }
@@ -2894,6 +2931,198 @@ WHERE fabh = {fabh}
         }
     }
 
+    /// <summary>
+    /// 引用壳体历史价格：匹配 STD_L2_PRICE_HISTORY（仅 x_lx=13），填充单价为 0 的壳体叶行。
+    /// </summary>
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> AutoFillL2PriceFromHistory([FromBody] AutoFillL2PriceRequest? request)
+    {
+        if (request == null || string.IsNullOrWhiteSpace(request.Fabh))
+            return BadRequest(new { success = false, message = "报价单编号不能为空" });
+
+        var fabh = request.Fabh.Trim();
+        const int housingXlx = 13;
+
+        var loginUser = HttpContext.Session.GetLoginUser();
+        if (loginUser == null || string.IsNullOrWhiteSpace(loginUser.UserName))
+            return Unauthorized(new { success = false, message = "登录已失效，请重新登录后再试" });
+
+        var loginUserName = loginUser.UserName.Trim();
+        var loginRole = (loginUser.RoleName ?? string.Empty).Trim();
+        var isAdmin = string.Equals(loginRole, RoleNames.Admin, StringComparison.OrdinalIgnoreCase);
+
+        var quotation = await _db.BjfatQuotations
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.fabh == fabh);
+        if (quotation == null)
+            return NotFound(new { success = false, message = "报价单不存在" });
+
+        var owner = (quotation.bjr ?? string.Empty).Trim();
+        var isOwner = string.Equals(owner, loginUserName, StringComparison.OrdinalIgnoreCase);
+        if (!isAdmin && !isOwner)
+            return StatusCode(403, new { success = false, message = "仅报价人本人或管理员可执行自动填价" });
+
+        if (quotation.dqzt == 10)
+            return BadRequest(new { success = false, message = "已成立的报价单不允许修改价格" });
+
+        try
+        {
+            var housingRows = await _db.BjbItems
+                .AsNoTracking()
+                .Where(x => x.fabh == fabh && x.x_lx == housingXlx)
+                .Select(x => new
+                {
+                    Code = (x.x_bm ?? string.Empty).Trim(),
+                    Spec = (x.x_ggxh ?? string.Empty).Trim(),
+                    Wzdh = (x.x_wzdh ?? string.Empty).Trim(),
+                    BjbDj = x.x_bjb_dj ?? 0m,
+                    FloatRate = x.x_fdds ?? 0m
+                })
+                .ToListAsync();
+
+            var leafRows = housingRows.Where(x => x.Code.Length == 8).ToList();
+            var total = leafRows.Count;
+
+            var rowsWithWzdh = leafRows
+                .Select(x =>
+                {
+                    var wzdh = !string.IsNullOrWhiteSpace(x.Wzdh)
+                        ? HousingDimensionHelper.TryNormalize(x.Wzdh) ?? HousingDimensionHelper.TryNormalize(x.Spec)
+                        : HousingDimensionHelper.TryNormalize(x.Spec);
+                    return new
+                    {
+                        x.Code,
+                        x.BjbDj,
+                        x.FloatRate,
+                        Wzdh = wzdh ?? string.Empty
+                    };
+                })
+                .Where(x => !string.IsNullOrEmpty(x.Wzdh))
+                .ToList();
+
+            if (rowsWithWzdh.Count == 0)
+            {
+                return Ok(new AutoFillPriceResult
+                {
+                    Success = true,
+                    Matched = 0,
+                    Updated = 0,
+                    Unmatched = total,
+                    Total = total,
+                    Message = total == 0
+                        ? "当前报价单无壳体数据"
+                        : $"已匹配 0/{total} 条壳体历史价格，{total} 条无历史记录（请确认规格为高*宽*深）",
+                    Prices = new Dictionary<string, PriceInfo>()
+                });
+            }
+
+            var wzdhSet = rowsWithWzdh.Select(x => x.Wzdh).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+            var historyRows = await _db.StdL2PriceHistories
+                .AsNoTracking()
+                .Where(h => h.x_lx == housingXlx && wzdhSet.Contains(h.x_wzdh))
+                .Select(h => new
+                {
+                    h.x_wzdh,
+                    h.last_price,
+                    Unit = (h.x_dw ?? string.Empty).Trim(),
+                    Vendor = (h.x_sccj ?? string.Empty).Trim()
+                })
+                .ToListAsync();
+
+            var priceMap = new Dictionary<string, (decimal Price, string Unit, string Vendor)>(StringComparer.OrdinalIgnoreCase);
+            foreach (var row in historyRows)
+            {
+                var key = (row.x_wzdh ?? string.Empty).Trim();
+                if (!string.IsNullOrEmpty(key))
+                    priceMap[key] = (row.last_price, row.Unit, row.Vendor);
+            }
+
+            var matchedRows = rowsWithWzdh.Where(x => priceMap.ContainsKey(x.Wzdh)).ToList();
+            var matched = matchedRows.Count;
+            var unmatched = total - matched;
+            var rowsToUpdate = matchedRows.Where(x => x.BjbDj == 0m).ToList();
+            var updated = 0;
+
+            if (rowsToUpdate.Count > 0)
+            {
+                await using var tx = await _db.Database.BeginTransactionAsync();
+                try
+                {
+                    foreach (var row in rowsToUpdate)
+                    {
+                        var historyPrice = priceMap[row.Wzdh].Price;
+                        var dj = historyPrice * (1 + row.FloatRate / 100m);
+                        var affectedRows = await _db.Database.ExecuteSqlInterpolatedAsync($@"
+UPDATE BJB
+SET x_bjb_dj = {historyPrice},
+    x_bjb_bj = {historyPrice},
+    x_bj_dj = {historyPrice},
+    x_dj = {dj},
+    x_wzdh = {row.Wzdh}
+WHERE fabh = {fabh}
+  AND LTRIM(RTRIM(x_bm)) = {row.Code}
+  AND x_lx = {housingXlx}
+  AND ISNULL(x_bjb_dj, 0) = 0");
+                        updated += affectedRows;
+                    }
+
+                    await tx.CommitAsync();
+                }
+                catch (Exception ex)
+                {
+                    await tx.RollbackAsync();
+                    _logger.LogError(ex, "壳体历史填价批量更新失败。fabh={Fabh}", fabh);
+                    return StatusCode(500, new AutoFillPriceResult
+                    {
+                        Success = false,
+                        Message = "壳体历史填价更新失败，数据已回滚，请稍后重试"
+                    });
+                }
+            }
+
+            var skipped = matched - updated;
+            var prices = new Dictionary<string, PriceInfo>(StringComparer.Ordinal);
+            foreach (var inputWzdh in wzdhSet)
+            {
+                if (priceMap.TryGetValue(inputWzdh, out var info))
+                {
+                    prices[inputWzdh] = new PriceInfo
+                    {
+                        Price = info.Price,
+                        Unit = info.Unit,
+                        Vendor = info.Vendor
+                    };
+                }
+            }
+
+            var message = $"已匹配 {matched}/{total} 条壳体历史价格，实际更新 {updated} 条"
+                          + (skipped > 0 ? $"（{skipped} 条已有价格跳过）" : string.Empty)
+                          + (unmatched > 0 ? $"，{unmatched} 条无历史记录" : string.Empty);
+
+            return Ok(new AutoFillPriceResult
+            {
+                Success = true,
+                Matched = matched,
+                Updated = updated,
+                Unmatched = unmatched,
+                Total = total,
+                Message = message,
+                Prices = prices
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "壳体历史填价查询失败。fabh={Fabh}", fabh);
+            return StatusCode(500, new AutoFillPriceResult
+            {
+                Success = false,
+                Message = "壳体历史填价失败，请稍后重试"
+            });
+        }
+    }
+
     // 可见性说明：从 private 提升为 internal 以便 PanelFlow.Web.Tests 通过
     // [InternalsVisibleTo("PanelFlow.Web.Tests")] 直接调用。本调整仅扩大可见范围、
     // 不改变方法行为，与设计文档 design.md "风险与未验证项" 中 "BuildRowsFromTable
@@ -4438,7 +4667,16 @@ internal class StdPriceHistoryDto
 public class SaveLeafItemFieldsRequest
 {
     public string QuotationNo { get; set; } = string.Empty;
+
+    /// <summary>当前属性视图的 x_lx；为 13 时写壳体尺寸指纹到 x_wzdh。</summary>
+    public int? AttributeXlx { get; set; }
+
     public List<LeafItemUpdateRow> Items { get; set; } = [];
+}
+
+public class AutoFillL2PriceRequest
+{
+    public string Fabh { get; set; } = string.Empty;
 }
 
 public class SyncHousingSpecRequest

@@ -18,6 +18,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<BjfatQuotation> BjfatQuotations { get; set; }
     public DbSet<BjbItem> BjbItems { get; set; }
     public DbSet<StdPriceHistory> StdPriceHistories { get; set; }
+    public DbSet<StdL2PriceHistory> StdL2PriceHistories { get; set; }
     public DbSet<StdPriceExclusion> StdPriceExclusions { get; set; }
     public DbSet<StdElementDict> StdElementDicts { get; set; }
     public DbSet<PurchasePlan> PurchasePlans { get; set; }
@@ -189,6 +190,19 @@ public class ApplicationDbContext : DbContext
             entity.ToTable("STD_PRICE_HISTORY");
             entity.HasKey(e => e.Id);
             entity.HasIndex(e => e.x_wzdh).IsUnique();
+            entity.Property(e => e.x_wzdh).HasColumnType("nvarchar(400)").IsRequired();
+            entity.Property(e => e.last_price).HasColumnType("decimal(18,4)");
+            entity.Property(e => e.avg_price).HasColumnType("decimal(18,4)");
+            entity.Property(e => e.min_price).HasColumnType("decimal(18,4)");
+            entity.Property(e => e.max_price).HasColumnType("decimal(18,4)");
+        });
+
+        modelBuilder.Entity<StdL2PriceHistory>(entity =>
+        {
+            entity.ToTable("STD_L2_PRICE_HISTORY");
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.x_lx, e.x_wzdh }).IsUnique();
+            entity.Property(e => e.x_lx).IsRequired();
             entity.Property(e => e.x_wzdh).HasColumnType("nvarchar(400)").IsRequired();
             entity.Property(e => e.last_price).HasColumnType("decimal(18,4)");
             entity.Property(e => e.avg_price).HasColumnType("decimal(18,4)");

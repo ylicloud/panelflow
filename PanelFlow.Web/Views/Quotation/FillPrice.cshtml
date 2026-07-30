@@ -8,6 +8,7 @@
     var cabinetRefBjUrl = isReadOnly ? string.Empty : (Url.Action("GetCabinetReferenceBj", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
     var referencePriceUrl = isReadOnly ? string.Empty : (Url.Action("GetReferencePrice", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
     var autoFillPriceUrl = Url.Action("AutoFillPriceFromHistory", "Quotation") ?? string.Empty;
+    var autoFillL2PriceUrl = isReadOnly ? string.Empty : (Url.Action("AutoFillL2PriceFromHistory", "Quotation") ?? string.Empty);
     var fillProgressUrl = Url.Action("GetProjectFillProgress", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty;
     var wzdhSyncStatsUrl = isReadOnly ? string.Empty : (Url.Action("GetComponentWzdhSyncStats", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
     var applyPriceByWzdhUrl = isReadOnly ? string.Empty : (Url.Action("ApplyComponentPriceByWzdh", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
@@ -430,6 +431,12 @@ else
                                 title="确认规格为高*宽*深 → 检查范围 → 规范化分隔符 → 同步到器件下柜/台/箱/盒（单价0）"
                                 data-sync-url="@Url.Action("SyncHousingSpecToCabinetBody", "Quotation")">
                             <i class="bi bi-arrow-left-right me-1"></i>同步壳体尺寸
+                        </button>
+                        <button id="auto-fill-l2-price-btn" type="button" class="btn btn-sm btn-outline-warning d-none"
+                                title="按规范化尺寸指纹匹配壳体历史价，仅填充单价为 0 的行"
+                                data-auto-fill-l2-url="@autoFillL2PriceUrl"
+                                data-quotation-no="@Model.QuotationNo">
+                            <i class="bi bi-lightning-charge me-1"></i>引用历史壳体价格
                         </button>
                     }
                 </div>

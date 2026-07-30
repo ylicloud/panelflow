@@ -2549,6 +2549,7 @@
     const hotAdditionalContainer = document.getElementById("hot-additional-container");
     const hotAttrContainer = document.getElementById("hot-attr-container");
     const syncHousingSpecBtn = document.getElementById("sync-housing-spec-btn");
+    const autoFillL2PriceBtn = document.getElementById("auto-fill-l2-price-btn");
     const attrNodeLabelEl = document.getElementById("attr-node-label");
     const attrNodeTotalEl = document.getElementById("attr-node-total");
     const viewCabinetBtn = document.getElementById("view-cabinet-btn");
@@ -3130,17 +3131,22 @@
             });
             if (attrNodeLabelEl) attrNodeLabelEl.textContent = attrName || `属性 ${xlx}`;
             updateAttrTotal();
-            // 仅「壳体」(x_lx=13) 显示同步尺寸按钮与壳体类型提示
+            // 仅「壳体」(x_lx=13) 显示同步尺寸 / 引用历史壳体价格 与壳体提示
+            const showHousingTools = xlx === 13 || attrName === "壳体";
             if (syncHousingSpecBtn) {
-                syncHousingSpecBtn.classList.toggle("d-none", xlx !== 13 && attrName !== "壳体");
+                syncHousingSpecBtn.classList.toggle("d-none", !showHousingTools);
+            }
+            if (autoFillL2PriceBtn) {
+                autoFillL2PriceBtn.classList.toggle("d-none", !showHousingTools);
             }
             const ktlxHint = document.getElementById("attr-ktlx-hint");
             if (ktlxHint) {
-                ktlxHint.classList.toggle("d-none", xlx !== 13 && attrName !== "壳体");
+                ktlxHint.classList.toggle("d-none", !showHousingTools);
             }
         } catch (e) {
             if (attrNodeLabelEl) attrNodeLabelEl.textContent = "加载失败";
             if (syncHousingSpecBtn) syncHousingSpecBtn.classList.add("d-none");
+            if (autoFillL2PriceBtn) autoFillL2PriceBtn.classList.add("d-none");
             document.getElementById("attr-ktlx-hint")?.classList.add("d-none");
         }
     };
@@ -3185,7 +3191,11 @@
                     "Content-Type": "application/json",
                     ...(token ? { RequestVerificationToken: token } : {})
                 },
-                body: JSON.stringify({ quotationNo: attrQuotationNo, items })
+                body: JSON.stringify({
+                    quotationNo: attrQuotationNo,
+                    attributeXlx: currentAttrXlx,
+                    items
+                })
             });
             const payload = await response.json().catch(() => ({}));
             if (!response.ok || payload.success === false) {
@@ -3282,6 +3292,7 @@
             }
 
             syncHousingSpecBtn.disabled = true;
+            if (autoFillL2PriceBtn) autoFillL2PriceBtn.disabled = true;
             try {
                 if (normalizeChanges.length > 0) {
                     hotAttr.setDataAtRowProp(normalizeChanges, "housingNormalize");
@@ -3308,6 +3319,69 @@
                 setMessage(error instanceof Error ? error.message : "同步壳体尺寸失败", true);
             } finally {
                 syncHousingSpecBtn.disabled = false;
+                if (autoFillL2PriceBtn) autoFillL2PriceBtn.disabled = false;
+            }
+        });
+    }
+
+    // ── 引用历史壳体价格 ──
+    if (autoFillL2PriceBtn) {
+        autoFillL2PriceBtn.addEventListener("click", async () => {
+            const url = (autoFillL2PriceBtn.dataset.autoFillL2Url || "").trim();
+            const quotationNo = (autoFillL2PriceBtn.dataset.quotationNo
+                || hotAttrContainer?.dataset.quotationNo
+                || leafQuotationNo
+                || "").trim();
+            if (!url || !quotationNo) {
+                setMessage("壳体历史填价接口未配置", true);
+                return;
+            }
+            if (!isHousingAttrView() || !hotAttr) {
+                setMessage("请先在属性视图中打开「壳体」", true);
+                return;
+            }
+
+            autoFillL2PriceBtn.disabled = true;
+            if (syncHousingSpecBtn) syncHousingSpecBtn.disabled = true;
+            setMessage("正在匹配历史壳体价格…", false);
+
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 30000);
+
+            try {
+                clearTimeout(attrSaveTimer);
+                await saveAttrItems({ throwOnError: true });
+
+                const token = getAntiForgeryToken();
+                const response = await fetch(url, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        ...(token ? { RequestVerificationToken: token } : {})
+                    },
+                    body: JSON.stringify({ fabh: quotationNo }),
+                    signal: controller.signal
+                });
+                clearTimeout(timeoutId);
+
+                const payload = await response.json().catch(() => ({}));
+                if (!response.ok || payload.success === false) {
+                    throw new Error(payload.message || "引用历史壳体价格失败");
+                }
+
+                setMessage(payload.message || "壳体历史填价完成", false);
+                // 刷新属性表以显示已写入的单价
+                await loadAttributeItems(13, "壳体");
+            } catch (error) {
+                clearTimeout(timeoutId);
+                if (error instanceof Error && error.name === "AbortError") {
+                    setMessage("壳体历史填价请求超时（30秒），请稍后重试", true);
+                } else {
+                    setMessage(error instanceof Error ? error.message : "引用历史壳体价格失败", true);
+                }
+            } finally {
+                autoFillL2PriceBtn.disabled = false;
+                if (syncHousingSpecBtn) syncHousingSpecBtn.disabled = false;
             }
         });
     }
