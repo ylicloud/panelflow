@@ -119,7 +119,8 @@ public static class BjbKtlxHelper
 
         if (last == '箱'
             || n.Contains("+XB", StringComparison.Ordinal)
-            || n.Contains("+B", StringComparison.Ordinal))
+            || n.Contains("+B", StringComparison.Ordinal)
+            || n.Contains("+JB", StringComparison.Ordinal))
         {
             return Box;
         }
