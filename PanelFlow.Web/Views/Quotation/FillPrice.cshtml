@@ -419,7 +419,7 @@ else
                     <i class="bi bi-layers me-1 text-secondary"></i>
                     <span class="text-muted">当前属性：</span>
                     <span id="attr-node-label" class="fw-semibold text-dark">尚未选择</span>
-                    <span id="attr-ktlx-hint" class="small text-muted d-none ms-2">壳体类型：柜/台/箱/盒（可下拉、粘贴、拖动填充）</span>
+                    <span id="attr-ktlx-hint" class="small text-muted d-none ms-2">规格为高*宽*深（如 2000*800*600）；类型柜/台/箱/盒可拖填</span>
                 </div>
                 <div class="d-flex align-items-center gap-2">
                     <span class="text-muted">合计金额：</span>
@@ -427,7 +427,7 @@ else
                     @if (Model.CanEdit && !isReadOnly)
                     {
                         <button id="sync-housing-spec-btn" type="button" class="btn btn-sm btn-outline-primary d-none"
-                                title="按壳体类型在器件下写入/更新柜台箱盒元件：规格单位数量厂家取自壳体，单价为 0"
+                                title="确认规格为高*宽*深 → 检查范围 → 规范化分隔符 → 同步到器件下柜/台/箱/盒（单价0）"
                                 data-sync-url="@Url.Action("SyncHousingSpecToCabinetBody", "Quotation")">
                             <i class="bi bi-arrow-left-right me-1"></i>同步壳体尺寸
                         </button>

@@ -2940,8 +2940,54 @@
         { data: "x_sccj", title: "厂家", width: 110 }
     ];
 
+    const ATTR_VALUE_COLS_HOUSING = [
+        { data: "x_ggxh", title: "规格型号(H*W*D)", width: 180 },
+        ...ATTR_VALUE_COLS.slice(1)
+    ];
+
     const ATTR_COLS = [ATTR_CABINET_COL, ...ATTR_VALUE_COLS];
-    const ATTR_COLS_HOUSING = [ATTR_CABINET_COL, ATTR_KTLX_COL, ...ATTR_VALUE_COLS];
+    const ATTR_COLS_HOUSING = [ATTR_CABINET_COL, ATTR_KTLX_COL, ...ATTR_VALUE_COLS_HOUSING];
+
+    const HOUSING_DIM = {
+        example: "2000*800*600",
+        hMin: 100, hMax: 2200,
+        wMin: 100, wMax: 1400,
+        dMin: 100, dMax: 800
+    };
+
+    /** 解析壳体规格：高*宽*深；分隔符 x/X/×/＊/* 与空白。失败返回 null。 */
+    const parseHousingDimension = (raw) => {
+        const original = (raw == null ? "" : String(raw)).trim();
+        if (!original) return { ok: false, error: "规格为空" };
+        let s = original.replace(/\s+/g, "");
+        s = s.replace(/[xX×＊*]+/g, "*").replace(/^\*+|\*+$/g, "");
+        const parts = s.split("*").filter((p) => p.length > 0);
+        if (parts.length !== 3) {
+            return { ok: false, error: `须为高*宽*深三段数字（示例：${HOUSING_DIM.example}）` };
+        }
+        const nums = parts.map((p) => Number(p));
+        if (nums.some((n) => !Number.isFinite(n))) {
+            return { ok: false, error: `三段均须为有效数字（示例：${HOUSING_DIM.example}）` };
+        }
+        const fmt = (n) => (Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2))));
+        const normalized = `${fmt(nums[0])}*${fmt(nums[1])}*${fmt(nums[2])}`;
+        const rangeIssues = [];
+        if (nums[0] < HOUSING_DIM.hMin || nums[0] > HOUSING_DIM.hMax) {
+            rangeIssues.push(`高 ${nums[0]} 不在 ${HOUSING_DIM.hMin}–${HOUSING_DIM.hMax}`);
+        }
+        if (nums[1] < HOUSING_DIM.wMin || nums[1] > HOUSING_DIM.wMax) {
+            rangeIssues.push(`宽 ${nums[1]} 不在 ${HOUSING_DIM.wMin}–${HOUSING_DIM.wMax}`);
+        }
+        if (nums[2] < HOUSING_DIM.dMin || nums[2] > HOUSING_DIM.dMax) {
+            rangeIssues.push(`深 ${nums[2]} 不在 ${HOUSING_DIM.dMin}–${HOUSING_DIM.dMax}`);
+        }
+        return {
+            ok: true,
+            h: nums[0], w: nums[1], d: nums[2],
+            normalized,
+            rangeIssues
+        };
+    };
 
     const isHousingAttrView = () => currentAttrXlx === 13;
 
@@ -3179,7 +3225,7 @@
         });
     }
 
-    // ── 同步壳体尺寸 → 器件下柜/台/箱/盒元件 ──
+    // ── 同步壳体尺寸 → 校验/规范化 → 器件下柜/台/箱/盒元件 ──
     if (syncHousingSpecBtn) {
         syncHousingSpecBtn.addEventListener("click", async () => {
             const syncUrl = (syncHousingSpecBtn.dataset.syncUrl || "").trim();
@@ -3188,13 +3234,70 @@
                 setMessage("同步接口未配置", true);
                 return;
             }
-            if (!confirm("将按各柜「壳体类型」(柜/台/箱/盒) 在器件元件列表末写入或更新对应简称行：规格/单位/数量/厂家取自壳体行，单价为 0（避免重复计价）。未选类型或无规格的柜将跳过。是否继续？")) {
+            if (!isHousingAttrView() || !hotAttr) {
+                setMessage("请先在属性视图中打开「壳体」", true);
                 return;
+            }
+
+            if (!confirm(
+                "请确认：壳体「规格型号」按 高*宽*深（H*W*D）填写。\n"
+                + `示例：${HOUSING_DIM.example}\n\n`
+                + "将检查格式与尺寸范围，规范化分隔符为 *，并同步到各柜器件下的柜/台/箱/盒元件（单价为 0）。\n"
+                + "是否继续？"
+            )) {
+                return;
+            }
+
+            const rows = hotAttr.getSourceData() || [];
+            const formatErrors = [];
+            const rangeErrors = [];
+            const normalizeChanges = [];
+
+            rows.forEach((row, rowIdx) => {
+                if (!row || row.isPlaceholder) return;
+                const spec = (row.x_ggxh || "").trim();
+                if (!spec) return;
+                const cab = row.cabinetName || row.cabinetCode || `行${rowIdx + 1}`;
+                const parsed = parseHousingDimension(spec);
+                if (!parsed.ok) {
+                    formatErrors.push(`${cab}：${spec}（${parsed.error}）`);
+                    return;
+                }
+                if (parsed.rangeIssues.length > 0) {
+                    rangeErrors.push(`${cab}：${spec} → ${parsed.rangeIssues.join("；")}`);
+                }
+                if (parsed.normalized !== spec) {
+                    normalizeChanges.push([rowIdx, "x_ggxh", parsed.normalized]);
+                }
+            });
+
+            if (formatErrors.length > 0) {
+                const shown = formatErrors.slice(0, 25).join("\n");
+                const more = formatErrors.length > 25 ? `\n…共 ${formatErrors.length} 处` : "";
+                alert("规格格式错误，无法同步。请先修正为高*宽*深三段数字后重试：\n\n" + shown + more);
+                setMessage("壳体规格格式错误，已取消同步", true);
+                return;
+            }
+
+            if (rangeErrors.length > 0) {
+                const shown = rangeErrors.slice(0, 25).join("\n");
+                const more = rangeErrors.length > 25 ? `\n…共 ${rangeErrors.length} 处` : "";
+                if (!confirm(
+                    "以下尺寸超出建议范围（高 100–2200，宽 100–1400，深 100–800）：\n\n"
+                    + shown + more
+                    + "\n\n仍要继续规范化并同步吗？"
+                )) {
+                    setMessage("已取消同步（尺寸超范围）", true);
+                    return;
+                }
             }
 
             syncHousingSpecBtn.disabled = true;
             try {
-                // 先落库当前壳体表格，避免未保存的规格/类型被漏同步
+                if (normalizeChanges.length > 0) {
+                    hotAttr.setDataAtRowProp(normalizeChanges, "housingNormalize");
+                }
+
                 clearTimeout(attrSaveTimer);
                 await saveAttrItems({ throwOnError: true });
 

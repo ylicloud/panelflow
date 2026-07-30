@@ -1088,10 +1088,36 @@ WHERE fabh = {quotationNo}
         if (housings.Count == 0)
             return Ok(new { success = true, updated = 0, inserted = 0, skippedNoSpec = 0, skippedNoType = 0, message = "没有壳体行" });
 
+        // 有规格的行必须可解析为高*宽*深，否则整单拒绝（禁止带病运行）
+        var formatErrors = new List<string>();
+        foreach (var housing in housings)
+        {
+            if (string.IsNullOrWhiteSpace(housing.Spec))
+                continue;
+            if (!HousingDimensionHelper.TryParse(housing.Spec, out _, out var parseErr))
+            {
+                var cabName = rows.FirstOrDefault(r => r.Code == housing.Code[..4])?.Name ?? housing.Code[..4];
+                formatErrors.Add($"{cabName}：{housing.Spec}（{parseErr}）");
+            }
+        }
+
+        if (formatErrors.Count > 0)
+        {
+            return BadRequest(new
+            {
+                success = false,
+                message = "壳体规格格式错误，须为高*宽*深三段数字（示例："
+                          + HousingDimensionHelper.ExampleSpec + "）。请修正后再同步：\n"
+                          + string.Join("\n", formatErrors.Take(30))
+                          + (formatErrors.Count > 30 ? $"\n…共 {formatErrors.Count} 处" : "")
+            });
+        }
+
         var skippedNoSpec = 0;
         var skippedNoType = 0;
         var updated = 0;
         var inserted = 0;
+        var normalizedHousing = 0;
 
         await using var tx = await _db.Database.BeginTransactionAsync();
         try
@@ -1107,15 +1133,8 @@ WHERE fabh = {quotationNo}
 
                 if (!ktlxByCab.TryGetValue(cabinetCode, out var ktlx)
                     || !ktlx.HasValue
-                    || !BjbKtlxHelper.IsValidHousingType(ktlx)
-                    || ktlx is null)
-                {
-                    skippedNoType++;
-                    continue;
-                }
-
-                // IsValidHousingType 允许 null；此处已排除 null，且仅 1–4
-                if (ktlx.Value < BjbKtlxHelper.Cabinet || ktlx.Value > BjbKtlxHelper.Case)
+                    || ktlx.Value < BjbKtlxHelper.Cabinet
+                    || ktlx.Value > BjbKtlxHelper.Case)
                 {
                     skippedNoType++;
                     continue;
@@ -1126,6 +1145,29 @@ WHERE fabh = {quotationNo}
                 {
                     skippedNoType++;
                     continue;
+                }
+
+                var normalized = HousingDimensionHelper.TryNormalize(housing.Spec);
+                if (normalized == null)
+                {
+                    await tx.RollbackAsync();
+                    return BadRequest(new { success = false, message = $"柜 {cabinetCode} 规格无法规范化" });
+                }
+
+                var spec = normalized;
+                var unit = string.IsNullOrWhiteSpace(housing.Unit) ? " " : housing.Unit.Trim();
+                var vendor = string.IsNullOrWhiteSpace(housing.Vendor) ? " " : housing.Vendor.Trim();
+                var qty = housing.Qty ?? 0m;
+                var wzdh = SpecNormalizer.Normalize(spec);
+
+                // 写回 L2 壳体规格为规范格式
+                if (!string.Equals(housing.Spec.Trim(), spec, StringComparison.Ordinal))
+                {
+                    await _db.Database.ExecuteSqlInterpolatedAsync($@"
+UPDATE BJB SET x_ggxh = {spec}, x_wzdh = {wzdh}
+WHERE fabh = {quotationNo}
+  AND LTRIM(RTRIM(x_bm)) = {housing.Code}");
+                    normalizedHousing++;
                 }
 
                 var devicePrefix = cabinetCode + "0001";
@@ -1139,12 +1181,6 @@ WHERE fabh = {quotationNo}
                     .Where(x => BjbKtlxHelper.IsShortName(x.Name))
                     .OrderBy(x => x.Code, StringComparer.Ordinal)
                     .ToList();
-
-                var spec = string.IsNullOrWhiteSpace(housing.Spec) ? " " : housing.Spec.Trim();
-                var unit = string.IsNullOrWhiteSpace(housing.Unit) ? " " : housing.Unit.Trim();
-                var vendor = string.IsNullOrWhiteSpace(housing.Vendor) ? " " : housing.Vendor.Trim();
-                var qty = housing.Qty ?? 0m;
-                var wzdh = SpecNormalizer.Normalize(spec);
 
                 if (shortNameRows.Count > 0)
                 {
@@ -1197,7 +1233,6 @@ VALUES
 ({quotationNo}, {newCode}, {shortName}, {unit}, {0m}, {0m}, {qty}, {0m}, {0m}, {0m}, {0m},
  NULL, {0m}, {0m}, {string.Empty}, {spec}, {vendor}, {string.Empty}, {0m}, {string.Empty}, {wzdh}, {11}, {1}, {null})");
                     inserted++;
-                    // 内存列表补充，避免同请求内后续柜序号冲突（本循环按柜独立，无需）
                 }
             }
 
@@ -1207,6 +1242,7 @@ VALUES
             if (skippedNoSpec > 0) skipParts.Add($"{skippedNoSpec} 个无规格");
             if (skippedNoType > 0) skipParts.Add($"{skippedNoType} 个未选柜/台/箱/盒");
             var skipMsg = skipParts.Count > 0 ? "；跳过：" + string.Join("，", skipParts) : "";
+            var normMsg = normalizedHousing > 0 ? $"；已规范化 {normalizedHousing} 条壳体规格" : "";
 
             return Ok(new
             {
@@ -1215,8 +1251,9 @@ VALUES
                 inserted,
                 skippedNoSpec,
                 skippedNoType,
+                normalizedHousing,
                 message = total > 0
-                    ? $"已同步 {total} 条柜/台/箱/盒元件（更新 {updated}，新增 {inserted}，单价为 0）{skipMsg}"
+                    ? $"已同步 {total} 条柜/台/箱/盒元件（更新 {updated}，新增 {inserted}，单价为 0）{normMsg}{skipMsg}"
                     : skipParts.Count > 0
                         ? $"未同步：{string.Join("，", skipParts)}"
                         : "无需更新"
