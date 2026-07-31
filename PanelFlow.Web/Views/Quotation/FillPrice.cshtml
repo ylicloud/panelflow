@@ -9,6 +9,7 @@
     var referencePriceUrl = isReadOnly ? string.Empty : (Url.Action("GetReferencePrice", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
     var autoFillPriceUrl = Url.Action("AutoFillPriceFromHistory", "Quotation") ?? string.Empty;
     var autoFillL2PriceUrl = isReadOnly ? string.Empty : (Url.Action("AutoFillL2PriceFromHistory", "Quotation") ?? string.Empty);
+    var estimateHousingPriceUrl = Url.Action("EstimateHousingPrice", "Quotation") ?? string.Empty;
     var fillProgressUrl = Url.Action("GetProjectFillProgress", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty;
     var wzdhSyncStatsUrl = isReadOnly ? string.Empty : (Url.Action("GetComponentWzdhSyncStats", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
     var applyPriceByWzdhUrl = isReadOnly ? string.Empty : (Url.Action("ApplyComponentPriceByWzdh", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
@@ -420,9 +421,9 @@ else
                     <i class="bi bi-layers me-1 text-secondary"></i>
                     <span class="text-muted">当前属性：</span>
                     <span id="attr-node-label" class="fw-semibold text-dark">尚未选择</span>
-                    <span id="attr-ktlx-hint" class="small text-muted d-none ms-2">规格为高*宽*深（如 2000*800*600）；点击列头可排序（升序/降序/恢复）；类型可拖填</span>
+                    <span id="attr-ktlx-hint" class="small text-muted d-none ms-2">规格为高*宽*深（如 2000*800*600）；点击规格列可查看估算参考价；点击列头可排序；类型可拖填</span>
                 </div>
-                <div class="d-flex align-items-center gap-2">
+                <div class="d-flex align-items-center gap-2 flex-wrap">
                     <span class="text-muted">合计金额：</span>
                     <span id="attr-node-total" class="fw-bold text-secondary">¥0.00</span>
                     @if (Model.CanEdit && !isReadOnly)
@@ -445,6 +446,7 @@ else
                  class="border rounded flex-grow-1"
                  style="min-height: 120px;"
                  data-attribute-url="@attributeItemsUrl"
+                 data-estimate-housing-url="@estimateHousingPriceUrl"
                  @if (!isReadOnly)
                  {
                      @:data-save-leaf-url="@saveLeafItemsUrl"

@@ -3123,6 +3123,135 @@ WHERE fabh = {fabh}
         }
     }
 
+    /// <summary>
+    /// 壳体价格估算（只读）：按表面积在 STD_L2_PRICE_HISTORY 中找最接近尺寸，不写库。
+    /// </summary>
+    [HttpGet]
+    public async Task<IActionResult> EstimateHousingPrice(string? spec)
+    {
+        var loginUser = HttpContext.Session.GetLoginUser();
+        if (loginUser == null || string.IsNullOrWhiteSpace(loginUser.UserName))
+            return Unauthorized(new { success = false, message = "登录已失效，请重新登录后再试" });
+
+        if (!HousingDimensionHelper.TryComputeSurfaceArea(spec, out var targetSa, out var dim))
+        {
+            return Ok(new
+            {
+                success = false,
+                message = "规格须为高*宽*深三段数字（示例：" + HousingDimensionHelper.ExampleSpec + "）"
+            });
+        }
+
+        const int housingXlx = 13;
+        const decimal maxRelDiff = 0.20m; // 面积相对差 >20% 时提示偏差较大
+
+        var historyRows = await _db.StdL2PriceHistories
+            .AsNoTracking()
+            .Where(h => h.x_lx == housingXlx && h.last_price > 0)
+            .Select(h => new { h.x_wzdh, h.last_price, h.avg_price, h.avg_count, h.last_fabh, h.last_date })
+            .ToListAsync();
+
+        if (historyRows.Count == 0)
+        {
+            return Ok(new
+            {
+                success = false,
+                message = "壳体历史价格库为空，无法估算"
+            });
+        }
+
+        var normalized = HousingDimensionHelper.FormatNormalized(dim.Height, dim.Width, dim.Depth);
+        string? bestWzdh = null;
+        decimal bestSa = 0m;
+        decimal bestDiff = decimal.MaxValue;
+        decimal bestPrice = 0m;
+        decimal? bestAvg = null;
+        var bestCount = 0;
+        string? bestFabh = null;
+        DateTime? bestDate = null;
+        var exactMatch = false;
+
+        foreach (var row in historyRows)
+        {
+            var wzdh = (row.x_wzdh ?? string.Empty).Trim();
+            if (wzdh.Length == 0) continue;
+            if (!HousingDimensionHelper.TryComputeSurfaceArea(wzdh, out var sa, out _))
+                continue;
+
+            if (string.Equals(wzdh, normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                exactMatch = true;
+                bestWzdh = wzdh;
+                bestSa = sa;
+                bestDiff = 0m;
+                bestPrice = row.last_price;
+                bestAvg = row.avg_price;
+                bestCount = row.avg_count;
+                bestFabh = row.last_fabh;
+                bestDate = row.last_date;
+                break;
+            }
+
+            var diff = Math.Abs(sa - targetSa);
+            if (diff < bestDiff)
+            {
+                bestDiff = diff;
+                bestWzdh = wzdh;
+                bestSa = sa;
+                bestPrice = row.last_price;
+                bestAvg = row.avg_price;
+                bestCount = row.avg_count;
+                bestFabh = row.last_fabh;
+                bestDate = row.last_date;
+            }
+        }
+
+        if (bestWzdh == null)
+        {
+            return Ok(new
+            {
+                success = false,
+                message = "历史库中无可解析尺寸的样本"
+            });
+        }
+
+        var relDiff = targetSa > 0 ? bestDiff / targetSa : 1m;
+        var withinThreshold = exactMatch || relDiff <= maxRelDiff;
+
+        return Ok(new
+        {
+            success = true,
+            exactMatch,
+            withinThreshold,
+            maxRelDiffPercent = maxRelDiff * 100m,
+            input = new
+            {
+                spec = normalized,
+                height = dim.Height,
+                width = dim.Width,
+                depth = dim.Depth,
+                surfaceArea = targetSa
+            },
+            estimate = new
+            {
+                price = bestPrice,
+                avgPrice = bestAvg,
+                avgCount = bestCount,
+                refSpec = bestWzdh,
+                refSurfaceArea = bestSa,
+                surfaceAreaDiff = bestDiff,
+                surfaceAreaDiffPercent = Math.Round(relDiff * 100m, 2),
+                lastFabh = bestFabh,
+                lastDate = bestDate
+            },
+            message = exactMatch
+                ? $"精确命中历史尺寸 {bestWzdh}，价格 {bestPrice:0.##}（非估算）"
+                : withinThreshold
+                    ? $"估算参考价 {bestPrice:0.##}（参考尺寸 {bestWzdh}，面积差 {relDiff * 100m:0.#}%）"
+                    : $"最近样本面积差达 {relDiff * 100m:0.#}%（>{maxRelDiff * 100m:0.#}%），参考价 {bestPrice:0.##} 仅供谨慎参考"
+        });
+    }
+
     // 可见性说明：从 private 提升为 internal 以便 PanelFlow.Web.Tests 通过
     // [InternalsVisibleTo("PanelFlow.Web.Tests")] 直接调用。本调整仅扩大可见范围、
     // 不改变方法行为，与设计文档 design.md "风险与未验证项" 中 "BuildRowsFromTable

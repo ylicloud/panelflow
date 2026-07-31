@@ -2991,6 +2991,82 @@
 
     const isHousingAttrView = () => currentAttrXlx === 13;
 
+    // 点击壳体「规格型号」列 → 信息栏显示估算参考价（不写库）
+    let housingEstimateTimer = 0;
+    let housingEstimateSeq = 0;
+    let lastHousingEstimatePrice = "";
+
+    const estimateHousingUrl = () =>
+        (hotAttrContainer?.dataset.estimateHousingUrl || "").trim();
+
+    const showHousingEstimateForRow = (rowData) => {
+        if (!rowData) return;
+        const cabinet = (rowData.cabinetName || rowData.cabinetCode || "").toString().trim();
+        const rawSpec = (rowData.x_ggxh || "").toString().trim();
+        const parsed = parseHousingDimension(rawSpec);
+        if (!parsed || !parsed.ok) {
+            lastHousingEstimatePrice = "";
+            setMessage(
+                (cabinet ? `【${cabinet}】` : "") + "规格无法解析为高*宽*深，无法估价。",
+                true
+            );
+            return;
+        }
+
+        const url = estimateHousingUrl();
+        if (!url) {
+            setMessage("壳体估价接口未配置", true);
+            return;
+        }
+
+        setMessage(
+            (cabinet ? `【${cabinet}】` : "") + `${parsed.normalized} 正在估价…`,
+            false
+        );
+        clearTimeout(housingEstimateTimer);
+        const seq = ++housingEstimateSeq;
+        housingEstimateTimer = setTimeout(async () => {
+            try {
+                const resp = await fetch(`${url}?spec=${encodeURIComponent(parsed.normalized)}`);
+                const payload = await resp.json().catch(() => ({}));
+                if (seq !== housingEstimateSeq) return;
+                if (!resp.ok || payload.success === false) {
+                    lastHousingEstimatePrice = "";
+                    setMessage(payload.message || "估价失败", true);
+                    return;
+                }
+                const est = payload.estimate || {};
+                const price = Number(est.price);
+                lastHousingEstimatePrice = Number.isFinite(price)
+                    ? String(Math.round(price * 100) / 100)
+                    : "";
+                const priceText = Number.isFinite(price)
+                    ? price.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                    : "—";
+                const tag = payload.exactMatch ? "精确历史价" : "估算参考价";
+                const diff = payload.exactMatch
+                    ? "面积差 0%"
+                    : `参考 ${est.refSpec || "—"}，面积差 ${est.surfaceAreaDiffPercent ?? "—"}%`;
+                const warn = !payload.exactMatch && payload.withinThreshold === false
+                    ? "（偏差较大，请谨慎）"
+                    : "";
+                const copyHint = lastHousingEstimatePrice ? "；点击本信息栏可复制价格" : "";
+                setMessage(
+                    `【${tag}】${cabinet ? cabinet + " " : ""}${parsed.normalized} → ¥${priceText}（${diff}）${warn}${copyHint}`,
+                    false
+                );
+                if (infoBarEl) {
+                    infoBarEl.style.cursor = lastHousingEstimatePrice ? "pointer" : "default";
+                    infoBarEl.title = lastHousingEstimatePrice ? "点击复制估价" : "";
+                }
+            } catch (e) {
+                if (seq !== housingEstimateSeq) return;
+                lastHousingEstimatePrice = "";
+                setMessage(e instanceof Error ? e.message : "估价失败", true);
+            }
+        }, 180);
+    };
+
     const getAttrColumns = () => (isHousingAttrView() ? ATTR_COLS_HOUSING : ATTR_COLS);
 
     const refreshKtlxSummaryBadge = (counts) => {
@@ -3091,6 +3167,13 @@
                 clearTimeout(attrSaveTimer);
                 attrSaveTimer = setTimeout(() => saveAttrItems(), 600);
                 updateAttrTotal();
+            },
+            afterOnCellMouseDown(_event, coords) {
+                if (!isHousingAttrView() || !coords || coords.row < 0 || coords.col < 0) return;
+                const colDef = getAttrColumns()[coords.col];
+                if (!colDef || colDef.data !== "x_ggxh") return;
+                const rowData = hotAttr.getSourceDataAtRow(toAttrPhysicalRow(coords.row));
+                showHousingEstimateForRow(rowData);
             }
         });
     };
@@ -3382,6 +3465,20 @@
             } finally {
                 autoFillL2PriceBtn.disabled = false;
                 if (syncHousingSpecBtn) syncHousingSpecBtn.disabled = false;
+            }
+        });
+    }
+
+    // 信息栏点击：复制最近一次壳体估价
+    if (infoBarEl) {
+        infoBarEl.style.cursor = "default";
+        infoBarEl.addEventListener("click", async () => {
+            if (!lastHousingEstimatePrice) return;
+            try {
+                await navigator.clipboard.writeText(lastHousingEstimatePrice);
+                setMessage(`已复制估价 ${lastHousingEstimatePrice}，可粘贴到单价栏。`, false);
+            } catch {
+                setMessage(`估价 ${lastHousingEstimatePrice}（复制失败，请手动输入）`, false);
             }
         });
     }

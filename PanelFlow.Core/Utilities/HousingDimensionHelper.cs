@@ -90,6 +90,23 @@ public static class HousingDimensionHelper
     public static string FormatNormalized(decimal h, decimal w, decimal d) =>
         $"{FormatNum(h)}*{FormatNum(w)}*{FormatNum(d)}";
 
+    /// <summary>长方体表面积 2×(H×W + W×D + D×H)，单位与尺寸一致（mm²）。</summary>
+    public static decimal ComputeSurfaceArea(decimal height, decimal width, decimal depth) =>
+        2m * (height * width + width * depth + depth * height);
+
+    public static decimal ComputeSurfaceArea(ParsedDimension dim) =>
+        ComputeSurfaceArea(dim.Height, dim.Width, dim.Depth);
+
+    /// <summary>从规范化或原始规格解析并计算表面积；失败返回 null。</summary>
+    public static bool TryComputeSurfaceArea(string? raw, out decimal surfaceArea, out ParsedDimension dim)
+    {
+        surfaceArea = 0m;
+        if (!TryParse(raw, out dim, out _))
+            return false;
+        surfaceArea = ComputeSurfaceArea(dim);
+        return true;
+    }
+
     private static bool TryParseNumber(string s, out decimal value) =>
         decimal.TryParse(s, NumberStyles.Number, CultureInfo.InvariantCulture, out value)
         || decimal.TryParse(s, NumberStyles.Number, CultureInfo.GetCultureInfo("zh-CN"), out value);
