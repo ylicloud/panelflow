@@ -19,13 +19,15 @@
     const refreshBtn = document.getElementById("refresh-tree-btn");
     const expandAllBtn = document.getElementById("expand-all-btn");
     const collapseAllBtn = document.getElementById("collapse-all-btn");
-    const selectAllCabsBtn = document.getElementById("select-all-cabs-btn");
+    const selectKtlxBtns = [...document.querySelectorAll(".oa-select-ktlx-btn")];
     const invertCabsBtn = document.getElementById("invert-cabs-btn");
     const opPanel = document.getElementById("op-panel");
     const opHint = document.getElementById("op-disabled-hint");
     const selectedSummary = document.getElementById("selected-summary");
     const saveReorderBtn = document.getElementById("save-reorder-btn");
     const cabinetCountEl = document.getElementById("cabinet-count");
+
+    const KTLX_SHORT = { 1: "柜", 2: "台", 3: "箱", 4: "盒" };
 
     let currentFabh = "";
     let treeData = null;
@@ -57,10 +59,14 @@
         "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
     }[c]));
 
-    const levelLabel = (lv, xlx) => {
-        if (lv === 1) return "控制柜";
-        if (lv === 2) return "属性";
-        if (lv === 3) return xlx === 11 ? "元件" : "通用元件";
+    const levelLabel = (n) => {
+        if (n.level === 1) {
+            const short = KTLX_SHORT[n.ktlx];
+            if (short) return short;
+            return n.name || "费用";
+        }
+        if (n.level === 2) return "属性";
+        if (n.level === 3) return n.xlx === 11 ? "元件" : "通用元件";
         return "";
     };
 
@@ -81,7 +87,7 @@
     };
 
     const setTreeToolbarEnabled = (enabled) => {
-        [refreshBtn, expandAllBtn, collapseAllBtn, selectAllCabsBtn, invertCabsBtn].forEach((btn) => {
+        [refreshBtn, expandAllBtn, collapseAllBtn, invertCabsBtn, ...selectKtlxBtns].forEach((btn) => {
             if (btn) btn.disabled = !enabled;
         });
     };
@@ -145,14 +151,22 @@
                 : "";
             const childrenHtml = hasChildren && !isCollapsed
                 ? `<ul>${renderNodeList(n.children, depth + 1)}</ul>` : "";
+            const badgeText = levelLabel(n);
+            const isHousing = n.level === 1 && !!KTLX_SHORT[n.ktlx];
+            const badgeClass = isHousing
+                ? `oa-ktlx-badge oa-ktlx-${Number(n.ktlx)}`
+                : (n.level === 1 ? "oa-ktlx-badge oa-ktlx-fee" : "badge text-bg-light");
+            const namePart = n.level === 1 && !isHousing
+                ? `<span class="text-muted">(${escapeHtml(n.code)})</span>`
+                : `${escapeHtml(n.name)} <span class="text-muted">(${escapeHtml(n.code)})</span>`;
             return `<li>
-                <div class="oa-tree-node ${ro} ${lock}" data-code="${escapeHtml(n.code)}" data-level="${n.level}">
+                <div class="oa-tree-node ${ro} ${lock}" data-code="${escapeHtml(n.code)}" data-level="${n.level}" data-ktlx="${n.ktlx ?? ""}">
                     ${toggleBtn}
                     <input type="checkbox" class="form-check-input oa-node-cb" data-code="${escapeHtml(n.code)}" data-level="${n.level}" ${checked} ${cbDisabled} />
                     <span class="oa-node-label">
-                        <span class="badge text-bg-light me-1">${levelLabel(n.level, n.xlx)}</span>
+                        <span class="${badgeClass} me-1">${escapeHtml(badgeText)}</span>
                         ${n.isLocked ? '<i class="bi bi-lock-fill text-secondary me-1"></i>' : ""}
-                        ${escapeHtml(n.name)} <span class="text-muted">(${escapeHtml(n.code)})</span>
+                        ${namePart}
                     </span>
                     ${orderBtns}
                 </div>
@@ -372,10 +386,24 @@
                 for (let i = from; i <= to; i++) {
                     selected.add(cabs[i].code);
                 }
+                return;
             }
-        } else {
-            lastClickedCabinet = code;
         }
+        lastClickedCabinet = code;
+    };
+
+    const selectCabinetsByKtlx = (ktlx) => {
+        if (!canEdit) return;
+        selected.clear();
+        selected.delete(ROOT_CODE);
+        getCabinetNodes().forEach((c) => {
+            if (Number(c.ktlx) === ktlx) selected.add(c.code);
+        });
+        lastClickedCabinet = null;
+        paintTree();
+        const label = KTLX_SHORT[ktlx] || String(ktlx);
+        const count = selected.size;
+        setInfo(count ? `已选中 ${count} 个「${label}」` : `没有「${label}」类型节点`);
     };
 
     let searchTimer = null;
@@ -435,12 +463,12 @@
         paintTree();
     });
 
-    selectAllCabsBtn.addEventListener("click", () => {
-        if (!canEdit) return;
-        selected.clear();
-        selected.delete(ROOT_CODE);
-        getCabinetNodes().forEach((c) => selected.add(c.code));
-        paintTree();
+    selectKtlxBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const ktlx = parseInt(btn.dataset.ktlx, 10);
+            if (!Number.isFinite(ktlx)) return;
+            selectCabinetsByKtlx(ktlx);
+        });
     });
 
     invertCabsBtn.addEventListener("click", () => {
@@ -453,19 +481,30 @@
         paintTree();
     });
 
+    // change 事件在多数浏览器不带 shiftKey；在 pointerdown 预先记录
+    let pendingShiftKey = false;
+    treeEl.addEventListener("pointerdown", (e) => {
+        if (!e.target.closest(".oa-node-cb")) return;
+        pendingShiftKey = !!e.shiftKey;
+    });
+
     treeEl.addEventListener("change", (e) => {
         const cb = e.target.closest(".oa-node-cb");
         if (!cb) return;
         const code = cb.dataset.code;
         const level = parseInt(cb.dataset.level, 10);
+        const shiftKey = pendingShiftKey;
+        pendingShiftKey = false;
+
         if (cb.checked) {
             if (code === ROOT_CODE) {
                 selected.clear();
                 selected.add(ROOT_CODE);
+                lastClickedCabinet = null;
             } else {
                 selected.delete(ROOT_CODE);
                 selected.add(code);
-                if (level === 1) handleCabinetShiftSelect(code, e.shiftKey);
+                if (level === 1) handleCabinetShiftSelect(code, shiftKey);
             }
         } else {
             selected.delete(code);

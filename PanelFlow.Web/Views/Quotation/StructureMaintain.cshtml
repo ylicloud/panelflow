@@ -27,9 +27,13 @@
     <div class="structure-tree-pane oa-card" id="structure-tree-pane">
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-1 mb-2">
             <span class="fw-semibold small">结构树</span>
-            <div class="d-flex flex-wrap gap-1">
-                <button id="select-all-cabs-btn" type="button" class="btn btn-sm btn-outline-secondary" disabled title="全选控制柜">全选</button>
-                <button id="invert-cabs-btn" type="button" class="btn btn-sm btn-outline-secondary" disabled title="反选控制柜">反选</button>
+            <div class="d-flex flex-wrap gap-1 align-items-center">
+                <span class="small text-muted me-1">全选</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary oa-select-ktlx-btn" data-ktlx="1" disabled title="全选控制柜">柜</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary oa-select-ktlx-btn" data-ktlx="2" disabled title="全选操作台">台</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary oa-select-ktlx-btn" data-ktlx="3" disabled title="全选操作箱">箱</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary oa-select-ktlx-btn" data-ktlx="4" disabled title="全选操作盒">盒</button>
+                <button id="invert-cabs-btn" type="button" class="btn btn-sm btn-outline-secondary" disabled title="反选全部一级节点">反选</button>
                 <button id="expand-all-btn" type="button" class="btn btn-sm btn-outline-secondary" disabled title="全部展开">展开</button>
                 <button id="collapse-all-btn" type="button" class="btn btn-sm btn-outline-secondary" disabled title="全部折叠">折叠</button>
                 <button id="refresh-tree-btn" type="button" class="btn btn-sm btn-outline-secondary" disabled title="刷新">

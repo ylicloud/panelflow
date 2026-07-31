@@ -794,6 +794,7 @@ WHERE fabh = {{0}}
         Name = string.IsNullOrWhiteSpace(node.Name) ? node.Xbm.Trim() : node.Name.Trim(),
         Xlx = node.Xlx,
         Level = node.Level,
+        Ktlx = node.Level == 1 ? node.Data.Xktlx : null,
         IsReadOnly = node.Level == 3,
         IsLocked = node.IsLockedDevice,
         Children = node.Children.Select(ToTreeDto).ToList()

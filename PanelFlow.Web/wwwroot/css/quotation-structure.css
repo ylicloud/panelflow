@@ -79,12 +79,17 @@
     padding-left: 0;
 }
 
+.oa-structure-tree .oa-node-cb {
+    user-select: none;
+}
+
 .oa-tree-node {
     display: flex;
     align-items: center;
     gap: 4px;
     padding: 2px 0;
     font-size: .85rem;
+    user-select: none;
 }
 
 .oa-tree-node.is-root {
@@ -105,6 +110,25 @@
     min-width: 0;
     cursor: default;
 }
+
+/* Level1 柜体类型简称：比节点正文字号大约一号，并用色块区分 */
+.oa-ktlx-badge {
+    display: inline-block;
+    font-size: 1rem;
+    font-weight: 700;
+    line-height: 1.2;
+    padding: .12em .4em;
+    border-radius: .25rem;
+    vertical-align: middle;
+    min-width: 1.6em;
+    text-align: center;
+}
+
+.oa-ktlx-1 { background: #cfe2ff; color: #084298; } /* 柜 */
+.oa-ktlx-2 { background: #cff4fc; color: #055160; } /* 台 */
+.oa-ktlx-3 { background: #fff3cd; color: #664d03; } /* 箱 */
+.oa-ktlx-4 { background: #d1e7dd; color: #0f5132; } /* 盒 */
+.oa-ktlx-fee { background: #e9ecef; color: #495057; font-size: .85rem; font-weight: 600; }
 
 .oa-tree-toggle {
     border: 0;
