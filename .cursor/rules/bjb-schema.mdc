@@ -6,6 +6,8 @@ globs:
   - "**/Bjb*"
   - "**/QuotationStructure*"
   - "**/QuotationSummary*"
+  - "**/Contract*"
+  - "**/ManufacturingContract*"
 alwaysApply: false
 ---
 
@@ -44,6 +46,24 @@ alwaysApply: false
 - 导入实体单元：按 Level 1 `x_mc` 推断（末字柜/`+P`→1；末字台/`+T`→2；末字箱/`+XB`|`+B`→3；末字盒→4；否则→5）；费用项 `NULL`；结构重编码须保留该字段
 - 完整规则见 [bjb-x-ktlx-design.md](../../Docs/database/bjb-x-ktlx-design.md) §5.1
 - Level 1 仍用 `x_lx = 1`，**不用** `x_lx` 区分柜/台/箱/盒
+
+## 控制单元数量汇总（通用，须复用）
+
+列表 / 合同等需展示「5柜3台2箱」时，**统一**用 `PanelFlow.Core.Utilities.BjbKtlxHelper`，勿新建统计逻辑，**勿读** `XMYLB.htqj_*`（以 `BJB.x_ktlx` 即时统计为准）。
+
+| API | 用途 |
+|-----|------|
+| `KtlxCountSummary` | 柜/台/箱/盒计数字段（不含「其他」） |
+| `CountFromValues(IEnumerable<int?>)` | 从若干 `x_ktlx` 累计 |
+| `AggregateByKey(IEnumerable<(string Key, int? Ktlx)>)` | 按 `fabh` 等键批量分组累计 |
+| `FormatSummary(...)` | 格式化为 `5柜3台2箱`（0 的类型省略；全 0 → 空串） |
+
+统计口径：
+
+- 仅 Level 1：`LEN(Trim(x_bm))=4`，排除 `0` / `9999`
+- 只计 `x_ktlx` ∈ {1,2,3,4}；`5` / `NULL` 不计入文案
+- 报价列表：按当前页 `fabh` 批量查 `BJB` 后 `AggregateByKey`
+- 合同列表：经 `XMYLB.bjd_fabh` → 同上
 
 ## 填价 UI 对应
 

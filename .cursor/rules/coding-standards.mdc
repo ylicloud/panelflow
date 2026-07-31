@@ -24,12 +24,9 @@ alwaysApply: false
 - EF Core 查询禁止在循环中单条查询（N+1），优先使用投影（`Select`）和 `AsNoTracking()`。
 - 涉及多表一致性操作时必须使用事务。
 - Excel 导入统一使用 NPOI。
-- 页面表格使用 handsontable，licenseKey: '53ea8-c2678-49b80-cb40f-4dad4'
+- Handsontable：沿用现有页的 licenseKey，勿另写一套初始化。
 
 ## 安全与稳定性
 
-- 所有写操作必须启用防 CSRF 保护。
-- 权限控制必须统一使用 `IPermissionService` 或 `[RoleAuthorizeAttribute]`。
-- 重要操作失败时必须记录日志，并返回用户友好的错误信息。
-
-**核心原则**：代码结构清晰、分层明确、异步优先、安全可维护。
+- 写操作启用防 CSRF；权限用 `[RoleAuthorize]` / `IPermissionService`（见 `project-core.mdc`）。
+- 重要失败记日志，返回用户可理解的错误信息。

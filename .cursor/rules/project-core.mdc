@@ -1,30 +1,42 @@
 ---
-description: [核心] 项目定位、架构原则与交付规范
+description: [核心] 项目定位、通用基础设施、交付与提交规范
 alwaysApply: true
 ---
 
 # 项目核心规则
 
-本项目是将 PowerBuilder 系统业务功能移植到 C# ASP.NET MVC 的重构项目。
-数据库与历史系统共用，但**不拷贝 PowerBuilder 代码**，使用现代 C# 最佳实践重新实现。
+PowerBuilder → C# ASP.NET MVC 重构。数据库与历史系统共用，**不拷贝 PB 代码**，用现代 C# 重写。
+
+改代码前**先读相关 `.cursor/rules`**，与既有约定保持一致；勿重复发明 Session / 权限 / BJB 编码等通用能力。
 
 ## 架构分层
 
-- **MVC** 仅负责展示与协调
-- **CSharpOA.Core** 承载业务逻辑与 Service
-- **CSharpOA.Infrastructure** 承载数据访问
+- **PanelFlow.Web**：展示与协调（Controller / View / JS）
+- **PanelFlow.Core**：业务规则、DTO、Helper、接口
+- **PanelFlow.Infrastructure**：EF / 数据访问 / Service 实现
 
-## 技术栈决策
+实施顺序优先：`Model → Service/Helper → Controller → View → JS/CSS`。只改必要文件。
 
-- 状态管理：Session（暂不引入 JWT）
-- 权限方案：`IPermissionService` / `[RoleAuthorize]`
-- Excel 导入：NPOI
-- 编码规范详见 `coding-standards.mdc`，数据库兼容详见 `db-compatibility.mdc`
+## 通用能力（复用，勿另起炉灶）
 
-## 交付一致性要求（AI 必须遵守）
+| 能力 | 用法 |
+|------|------|
+| 登录用户 | `HttpContext.Session.GetLoginUser()`（`PanelFlow.Web.Extensions.SessionExtensions`）；登出 `ClearLoginUser` / `Session.Clear` |
+| 登录模型 | `PanelFlow.Core.Models.LoginUser`（含 `UserName`、`RoleName` 等） |
+| 权限 | `[RoleAuthorize(...)]`；角色常量 `RoleNames`；细粒度用 `IPermissionService` |
+| 状态 | **Session**（暂不引入 JWT） |
+| Excel | NPOI |
+| 柜/台/箱/盒汇总文案 | `BjbKtlxHelper.CountFromValues` / `AggregateByKey` / `FormatSummary`（见 `bjb-schema.mdc`） |
 
-- 修改代码时**只改动必要的文件**，不要顺手修改无关代码。
-- 优先按照 `Model → Service → Controller → View → JS/CSS` 的顺序实施功能。
-- 每次回复应先列出修改的文件清单，再说明主要变更和业务影响。
-- 涉及业务流程的修改，必须参考 `business-workflow.mdc` 中的生命周期规则。
-- 如存在风险或未验证项，必须明确说明。
+管理员判断示例：`string.Equals(loginUser.RoleName, RoleNames.Admin, StringComparison.OrdinalIgnoreCase)`。
+
+## 交付
+
+- 回复先列修改文件清单，再说明变更与业务影响；风险/未验证项须标明。
+- 涉及生命周期阶段跳转时遵守 `business-workflow.mdc` 中的约束摘要。
+
+## 提交前编译（强制）
+
+- **提交前**必须 `dotnet build` **成功（0 error）**。
+- **本次改动触及的文件不得新增编译警告**；与本次无关的既有警告可暂不修，但须在回复中说明。
+- 若 DLL 被 `dotnet watch` / 调试锁定，换输出目录验证（如 `-o _buildcheck`）或先停进程再编，**不得**在未确认编译通过时提交。
