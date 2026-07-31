@@ -1095,6 +1095,7 @@ WHERE fabh = {quotationNo}
             return StatusCode(403, new { success = false, message = "无权修改此报价单" });
 
         const int housingXlx = 13;
+        const int packagingXlx = 15;
 
         var rows = await _db.BjbItems
             .AsNoTracking()
@@ -1120,8 +1121,16 @@ WHERE fabh = {quotationNo}
             .Where(x => x.Code.Length == 8 && x.Lx == housingXlx)
             .ToList();
 
+        var packagingByCab = rows
+            .Where(x => x.Code.Length == 8 && x.Lx == packagingXlx)
+            .GroupBy(x => x.Code[..4], StringComparer.Ordinal)
+            .ToDictionary(
+                g => g.Key,
+                g => g.OrderBy(x => x.Code, StringComparer.Ordinal).Last(),
+                StringComparer.Ordinal);
+
         if (housings.Count == 0)
-            return Ok(new { success = true, updated = 0, inserted = 0, skippedNoSpec = 0, skippedNoType = 0, message = "没有壳体行" });
+            return Ok(new { success = true, updated = 0, inserted = 0, skippedNoSpec = 0, skippedNoType = 0, packagingSynced = 0, message = "没有壳体行" });
 
         // 有规格的行必须可解析为高*宽*深，否则整单拒绝（禁止带病运行）
         var formatErrors = new List<string>();
@@ -1150,6 +1159,8 @@ WHERE fabh = {quotationNo}
 
         var skippedNoSpec = 0;
         var skippedNoType = 0;
+        var skippedNoPackaging = 0;
+        var packagingSynced = 0;
         var updated = 0;
         var inserted = 0;
         var normalizedHousing = 0;
@@ -1206,6 +1217,20 @@ WHERE fabh = {quotationNo}
   AND LTRIM(RTRIM(x_bm)) = {housing.Code}");
                 if (housingSpecChanged)
                     normalizedHousing++;
+
+                // 同步规格到同柜包装属性（x_lx=15）
+                if (packagingByCab.TryGetValue(cabinetCode, out var packaging))
+                {
+                    await _db.Database.ExecuteSqlInterpolatedAsync($@"
+UPDATE BJB SET x_ggxh = {spec}, x_wzdh = {housingWzdh}
+WHERE fabh = {quotationNo}
+  AND LTRIM(RTRIM(x_bm)) = {packaging.Code}");
+                    packagingSynced++;
+                }
+                else
+                {
+                    skippedNoPackaging++;
+                }
 
                 var devicePrefix = cabinetCode + "0001";
                 var deviceComponents = rows
@@ -1278,8 +1303,10 @@ VALUES
             var skipParts = new List<string>();
             if (skippedNoSpec > 0) skipParts.Add($"{skippedNoSpec} 个无规格");
             if (skippedNoType > 0) skipParts.Add($"{skippedNoType} 个未选柜/台/箱/盒");
+            if (skippedNoPackaging > 0) skipParts.Add($"{skippedNoPackaging} 个无包装行");
             var skipMsg = skipParts.Count > 0 ? "；跳过：" + string.Join("，", skipParts) : "";
             var normMsg = normalizedHousing > 0 ? $"；已规范化 {normalizedHousing} 条壳体规格" : "";
+            var pkgMsg = packagingSynced > 0 ? $"；包装规格已同步 {packagingSynced} 条" : "";
 
             return Ok(new
             {
@@ -1288,12 +1315,16 @@ VALUES
                 inserted,
                 skippedNoSpec,
                 skippedNoType,
+                skippedNoPackaging,
+                packagingSynced,
                 normalizedHousing,
                 message = total > 0
-                    ? $"已同步 {total} 条柜/台/箱/盒元件（更新 {updated}，新增 {inserted}，单价为 0）{normMsg}{skipMsg}"
-                    : skipParts.Count > 0
-                        ? $"未同步：{string.Join("，", skipParts)}"
-                        : "无需更新"
+                    ? $"已同步 {total} 条柜/台/箱/盒元件（更新 {updated}，新增 {inserted}，单价为 0）{pkgMsg}{normMsg}{skipMsg}"
+                    : packagingSynced > 0
+                        ? $"包装规格已同步 {packagingSynced} 条{normMsg}{skipMsg}"
+                        : skipParts.Count > 0
+                            ? $"未同步：{string.Join("，", skipParts)}"
+                            : "无需更新"
             });
         }
         catch (Exception ex)
@@ -1302,6 +1333,137 @@ VALUES
             _logger.LogError(ex, "SyncHousingSpecToCabinetBody 失败。quotationNo={QuotationNo}", quotationNo);
             return StatusCode(500, new { success = false, message = $"同步失败：{ex.Message}" });
         }
+    }
+
+    /// <summary>
+    /// 按包装行规格计算包装费（垫尺寸体积查 BJD_BZB_NEW），仅填充单价为 0 的行。
+    /// </summary>
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> CalculatePackagingFee([FromBody] CalculatePackagingFeeRequest? request)
+    {
+        var quotationNo = (request?.QuotationNo ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(quotationNo))
+            return BadRequest(new { success = false, message = "报价单编号不能为空" });
+
+        var loginUser = HttpContext.Session.GetLoginUser();
+        if (loginUser == null)
+            return Unauthorized(new { success = false, message = "请先登录" });
+
+        var dto = await _quotationService.GetByQuotationNoAsync(quotationNo);
+        if (dto == null)
+            return BadRequest(new { success = false, message = "报价单不存在" });
+        if (dto.CurrentStatus == 10)
+            return BadRequest(new { success = false, message = "已成立的报价单不允许修改" });
+
+        var loginUserName = (loginUser.UserName ?? string.Empty).Trim();
+        var loginRole = (loginUser.RoleName ?? string.Empty).Trim();
+        var isAdmin = string.Equals(loginRole, RoleNames.Admin, StringComparison.OrdinalIgnoreCase);
+        var owner = (dto.Quoter ?? string.Empty).Trim();
+        if (!isAdmin && !string.Equals(owner, loginUserName, StringComparison.OrdinalIgnoreCase))
+            return StatusCode(403, new { success = false, message = "无权修改此报价单" });
+
+        const int packagingXlx = 15;
+
+        List<PackagingFeeHelper.RateBand> rates;
+        try
+        {
+            var rateRows = await _db.BjdBzbNewItems.AsNoTracking()
+                .OrderBy(x => x.XH)
+                .ToListAsync();
+            rates = rateRows
+                .Where(x => x.ZD.HasValue && x.ZG.HasValue && x.JG.HasValue)
+                .Select(x => new PackagingFeeHelper.RateBand(x.ZD!.Value, x.ZG!.Value, x.JG!.Value))
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "读取 BJD_BZB_NEW 失败");
+            return BadRequest(new
+            {
+                success = false,
+                message = "无法读取包装费率表 BJD_BZB_NEW，请先执行 Docs/create-bjd-bzb-new.sql"
+            });
+        }
+
+        if (rates.Count == 0)
+            return BadRequest(new { success = false, message = "包装费率表为空，请先维护基础数据「包装费」" });
+
+        var packagingRows = await _db.BjbItems
+            .AsNoTracking()
+            .Where(x => x.fabh == quotationNo && x.x_lx == packagingXlx)
+            .Select(x => new
+            {
+                Code = (x.x_bm ?? string.Empty).Trim(),
+                Spec = (x.x_ggxh ?? string.Empty).Trim(),
+                BjDj = x.x_bj_dj ?? 0m,
+                FloatRate = x.x_fdds ?? 0m
+            })
+            .ToListAsync();
+
+        var leafRows = packagingRows.Where(x => x.Code.Length == 8).ToList();
+        var total = leafRows.Count;
+        var zeroRows = leafRows.Where(x => x.BjDj == 0m).ToList();
+        var updated = 0;
+        var skippedAlreadyPriced = leafRows.Count - zeroRows.Count;
+        var skippedErrors = new List<string>();
+
+        await using var tx = await _db.Database.BeginTransactionAsync();
+        try
+        {
+            foreach (var row in zeroRows)
+            {
+                if (!PackagingFeeHelper.TryComputeFee(row.Spec, rates, out var fee, out _, out _, out var err))
+                {
+                    var cab = row.Code.Length >= 4 ? row.Code[..4] : row.Code;
+                    skippedErrors.Add($"{cab}：{err}");
+                    continue;
+                }
+
+                var dj = fee * (1 + row.FloatRate / 100m);
+                var affected = await _db.Database.ExecuteSqlInterpolatedAsync($@"
+UPDATE BJB SET
+    x_bj_dj  = {fee},
+    x_bjb_dj = {fee},
+    x_bjb_bj = {fee},
+    x_dj     = {dj}
+WHERE fabh = {quotationNo}
+  AND LTRIM(RTRIM(x_bm)) = {row.Code}
+  AND x_lx = {packagingXlx}
+  AND ISNULL(x_bj_dj, 0) = 0");
+                if (affected > 0)
+                    updated++;
+            }
+
+            await tx.CommitAsync();
+        }
+        catch (Exception ex)
+        {
+            await tx.RollbackAsync();
+            _logger.LogError(ex, "CalculatePackagingFee 失败。quotationNo={QuotationNo}", quotationNo);
+            return StatusCode(500, new { success = false, message = $"计算失败：{ex.Message}" });
+        }
+
+        var skipCalc = skippedErrors.Count;
+        var parts = new List<string> { $"已填充 {updated} 条" };
+        if (skippedAlreadyPriced > 0) parts.Add($"跳过已有单价 {skippedAlreadyPriced} 条");
+        if (skipCalc > 0) parts.Add($"无法计算 {skipCalc} 条");
+        if (total == 0) parts = ["当前报价单无包装行"];
+
+        var detail = skippedErrors.Count > 0
+            ? "\n" + string.Join("\n", skippedErrors.Take(20))
+              + (skippedErrors.Count > 20 ? $"\n…共 {skippedErrors.Count} 处" : "")
+            : "";
+
+        return Ok(new
+        {
+            success = true,
+            updated,
+            skippedAlreadyPriced,
+            skippedErrors = skipCalc,
+            total,
+            message = string.Join("；", parts) + detail
+        });
     }
 
     [HttpGet]
@@ -1569,8 +1731,11 @@ ORDER BY b.x_bm",
             })
             .ToListAsync();
 
+        // 排除同步壳体尺寸写入的简称 L3（柜/台/箱/盒），此类行单价恒 0、不参与填价总览
         var summary = rows
-            .Where(x => x.Code.Length == 12 && x.Code.Substring(4, 4) == "0001")
+            .Where(x => x.Code.Length == 12
+                        && x.Code.Substring(4, 4) == "0001"
+                        && !BjbKtlxHelper.IsShortName(x.Name))
             .GroupBy(x => new
             {
                 x.Name,
@@ -1603,6 +1768,90 @@ ORDER BY b.x_bm",
             .ToList();
 
         return Ok(new { success = true, rows = summary });
+    }
+
+    /// <summary>
+    /// 导出单价为 0 的柜内元件（询价用）：按名称+规格汇总数量，列仅名称/规格/数量。
+    /// 口径与项目元件汇总一致（12 位、中间四位 0001、排除柜/台/箱/盒简称行）。
+    /// </summary>
+    [HttpGet]
+    public async Task<IActionResult> ExportZeroPriceInquiryExcel(string id)
+    {
+        var quotationNo = (id ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(quotationNo))
+            return BadRequest(new { success = false, message = "报价单编号不能为空" });
+
+        var loginUser = HttpContext.Session.GetLoginUser();
+        if (loginUser == null || string.IsNullOrWhiteSpace(loginUser.UserName))
+            return Unauthorized(new { success = false, message = "登录已失效，请重新登录后再试" });
+
+        var quotation = await _db.BjfatQuotations
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.fabh == quotationNo);
+        if (quotation == null)
+            return NotFound(new { success = false, message = "报价单不存在" });
+
+        var rows = await _db.BjbItems
+            .AsNoTracking()
+            .Where(x => x.fabh == quotationNo)
+            .Select(x => new
+            {
+                Code = (x.x_bm ?? string.Empty).Trim(),
+                Name = (x.x_mc ?? string.Empty).Trim(),
+                Spec = (x.x_ggxh ?? string.Empty).Trim(),
+                Price = x.x_bj_dj ?? 0m,
+                Qty = x.x_sl ?? 0m
+            })
+            .ToListAsync();
+
+        var zeroPriceGroups = rows
+            .Where(x => x.Code.Length == 12
+                        && x.Code.Substring(4, 4) == "0001"
+                        && !BjbKtlxHelper.IsShortName(x.Name)
+                        && x.Price == 0m)
+            .GroupBy(x => new { x.Name, x.Spec })
+            .Select(g => new
+            {
+                Name = g.Key.Name,
+                Spec = g.Key.Spec,
+                Qty = g.Sum(x => x.Qty)
+            })
+            .OrderBy(x => x.Name, StringComparer.Ordinal)
+            .ThenBy(x => x.Spec, StringComparer.Ordinal)
+            .ToList();
+
+        if (zeroPriceGroups.Count == 0)
+            return BadRequest(new { success = false, message = "没有单价为 0 的元件可导出" });
+
+        var workbook = new XSSFWorkbook();
+        var sheet = workbook.CreateSheet("零价询价");
+        var headers = new[] { "元件名称", "规格型号", "数量" };
+        var headerRow = sheet.CreateRow(0);
+        for (var c = 0; c < headers.Length; c++)
+            headerRow.CreateCell(c).SetCellValue(headers[c]);
+
+        var excelRowIndex = 1;
+        foreach (var item in zeroPriceGroups)
+        {
+            var row = sheet.CreateRow(excelRowIndex++);
+            row.CreateCell(0).SetCellValue(item.Name);
+            row.CreateCell(1).SetCellValue(item.Spec);
+            row.CreateCell(2).SetCellValue(Convert.ToDouble(item.Qty));
+        }
+
+        for (var c = 0; c < headers.Length; c++)
+            sheet.AutoSizeColumn(c);
+
+        using var ms = new MemoryStream();
+        workbook.Write(ms, leaveOpen: true);
+        ms.Position = 0;
+
+        var safeFabh = quotationNo.Replace('/', '-').Replace('\\', '-');
+        var fileName = $"{safeFabh}-零价询价.xlsx";
+        return File(
+            ms.ToArray(),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            fileName);
     }
 
     /// <summary>
@@ -1834,9 +2083,9 @@ WHERE fabh = {quotationNo}
     /// 实现对应 spec：.kiro/specs/fill-progress-dashboard/spec.md  Req B-1 / B-2 / B-3。
     ///
     /// 设计要点：
-    ///   * 元件行口径与 GetProjectComponentSummary / GetProjectComponentUsage 完全一致
-    ///     （x_lx=11 且 x_bm.Length=12 且 Substring(4,4)="0001"），避免不同端点
-    ///     "总数对不上"的视觉灾难。
+    ///   * 元件行口径与 GetProjectComponentSummary 一致
+    ///     （x_lx=11 且 x_bm.Length=12 且 Substring(4,4)="0001"，且排除 x_mc∈{柜,台,箱,盒}），
+    ///     避免不同端点"总数对不上"的视觉灾难。
     ///   * 异常 4 类计数互斥规则：negative / zero_price 与 deviation / missing_spec 之间
     ///     允许共存（例如一个 wzdh 空且单价负的行会同时计入 missing_spec 与 negative）。
     ///     这是为了让前端"按类别筛选"时不漏掉任何一类问题。
@@ -1873,11 +2122,12 @@ WHERE fabh = {quotationNo}
             .GroupBy(x => x.Code)
             .ToDictionary(g => g.Key, g => string.IsNullOrWhiteSpace(g.First().Name) ? g.Key : g.First().Name);
 
-        // 元件行筛选 + 按 x_bm 字典序排序，建立柜内 RowSeq
+        // 元件行筛选 + 按 x_bm 字典序排序，建立柜内 RowSeq（排除同步壳体简称行）
         var components = rows
             .Where(x => x.Lx == 11
                         && x.Code.Length == 12
-                        && x.Code.Substring(4, 4) == "0001")
+                        && x.Code.Substring(4, 4) == "0001"
+                        && !BjbKtlxHelper.IsShortName(x.Name))
             .OrderBy(x => x.Code, StringComparer.Ordinal)
             .ToList();
 
@@ -4809,6 +5059,11 @@ public class AutoFillL2PriceRequest
 }
 
 public class SyncHousingSpecRequest
+{
+    public string QuotationNo { get; set; } = string.Empty;
+}
+
+public class CalculatePackagingFeeRequest
 {
     public string QuotationNo { get; set; } = string.Empty;
 }

@@ -4,6 +4,7 @@
     ViewData["Title"] = isReadOnly ? "报价单详情" : "报价";
     var cabinetComponentsUrl = Url.Action("GetCabinetComponents", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty;
     var projectComponentSummaryUrl = Url.Action("GetProjectComponentSummary", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty;
+    var exportZeroPriceInquiryUrl = Url.Action("ExportZeroPriceInquiryExcel", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty;
     var saveProjectSummaryUrl = isReadOnly ? string.Empty : (Url.Action("SaveProjectComponentSummary", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
     var cabinetRefBjUrl = isReadOnly ? string.Empty : (Url.Action("GetCabinetReferenceBj", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
     var referencePriceUrl = isReadOnly ? string.Empty : (Url.Action("GetReferencePrice", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
@@ -213,13 +214,13 @@
 @if (isReadOnly)
 {
     <div id="page-info-bar" class="alert alert-secondary py-2 px-3 small mb-2">
-        本页为只读查看：柜体视图 — 点击控制柜查看附加费用项，点击「器件」查看元件明细；属性视图 — 按属性跨柜浏览；点击根节点可查看项目元件汇总；汇总视图中点击行可查看使用控制柜。
+        本页为只读查看：柜体视图 — 点击控制柜查看附加费用项，点击「器件」查看元件明细；属性视图 — 按属性跨柜浏览；点击根节点可查看项目元件汇总并可导出零价询价；汇总视图中点击行可查看使用控制柜。
     </div>
 }
 else
 {
     <div id="page-info-bar" class="alert alert-info py-2 px-3 small mb-2">
-        提示：柜体视图 — 点击控制柜填写附加费用项，点击「器件」填写元件明细；属性视图 — 按属性跨柜填写；点击根节点可查看项目元件汇总。
+        提示：柜体视图 — 点击控制柜填写附加费用项，点击「器件」填写元件明细；属性视图 — 按属性跨柜填写；点击根节点可查看项目元件汇总、导出零价询价。
     </div>
 }
 
@@ -344,7 +345,14 @@ else
                     <span class="text-muted">当前节点：</span>
                     <span id="current-node-label" class="fw-semibold text-dark">尚未选择</span>
                 </div>
-                <div>
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <button id="export-zero-price-inquiry-btn" type="button"
+                            class="btn btn-sm btn-outline-success d-none"
+                            title="导出单价为 0 的元件（名称/规格/数量），用于供应商询价"
+                            data-export-url="@exportZeroPriceInquiryUrl"
+                            data-quotation-no="@Model.QuotationNo">
+                        <i class="bi bi-file-earmark-excel me-1"></i>导出零价询价
+                    </button>
                     <span class="text-muted">合计金额：</span>
                     <span id="current-node-total" class="fw-bold text-primary">¥0.00</span>
                 </div>
@@ -429,7 +437,7 @@ else
                     @if (Model.CanEdit && !isReadOnly)
                     {
                         <button id="sync-housing-spec-btn" type="button" class="btn btn-sm btn-outline-primary d-none"
-                                title="确认规格为高*宽*深 → 检查范围 → 规范化分隔符 → 同步到器件下柜/台/箱/盒（单价0）"
+                                title="确认规格为高*宽*深 → 检查范围 → 规范化分隔符 → 同步到器件下柜/台/箱/盒及包装规格（单价0）"
                                 data-sync-url="@Url.Action("SyncHousingSpecToCabinetBody", "Quotation")">
                             <i class="bi bi-arrow-left-right me-1"></i>同步壳体尺寸
                         </button>
@@ -438,6 +446,12 @@ else
                                 data-auto-fill-l2-url="@autoFillL2PriceUrl"
                                 data-quotation-no="@Model.QuotationNo">
                             <i class="bi bi-lightning-charge me-1"></i>引用历史壳体价格
+                        </button>
+                        <button id="calc-packaging-fee-btn" type="button" class="btn btn-sm btn-outline-success d-none"
+                                title="按规格(H+300)*(W+200)*(D+200) 查包装费率表，仅填充单价为 0 的行"
+                                data-calc-url="@Url.Action("CalculatePackagingFee", "Quotation")"
+                                data-quotation-no="@Model.QuotationNo">
+                            <i class="bi bi-calculator me-1"></i>计算包装费用
                         </button>
                     }
                 </div>

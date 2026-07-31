@@ -19,6 +19,9 @@
     const treeChildrenContainer = document.getElementById("tree-children-container");
     const treeRootNode = document.getElementById("tree-root-node");
     const saveSummaryBtn = document.getElementById("save-summary-btn"); // 已移除，保留 null 兼容旧代码
+    const exportZeroPriceBtn = document.getElementById("export-zero-price-inquiry-btn");
+    const exportZeroPriceUrl = (exportZeroPriceBtn?.dataset.exportUrl || "").trim();
+    const exportZeroPriceQuotationNo = (exportZeroPriceBtn?.dataset.quotationNo || "").trim();
     const saveForm = document.getElementById("price-save-form");
     const showRefPriceCb = document.getElementById("show-ref-price-cb");
     const componentUsageDrawerEl = document.getElementById("component-usage-drawer");
@@ -903,6 +906,7 @@
         applyHotColumnLayout();
         hot.render();
         applyButtonStates();
+        updateZeroPriceExportVisibility();
     };
 
     const leaveSummaryMode = () => {
@@ -920,6 +924,12 @@
         applyHotColumnLayout();
         hot.render();
         applyButtonStates();
+        updateZeroPriceExportVisibility();
+    };
+
+    const updateZeroPriceExportVisibility = () => {
+        if (!exportZeroPriceBtn) return;
+        exportZeroPriceBtn.classList.toggle("d-none", !rootSummaryMode);
     };
 
     const parseDecimalOrZero = (value) => {
@@ -1354,9 +1364,11 @@
                 `已加载项目元件汇总，共 ${mapped.length - 1} 组（按名称/规格/单价分组），总金额：¥${totalAmount.toFixed(2)}${editHint}`,
                 false
             );
+            updateZeroPriceExportVisibility();
         } catch (error) {
             const message = error instanceof Error ? error.message : "读取项目元件汇总失败";
             rootSummaryMode = false;
+            updateZeroPriceExportVisibility();
             setMessage(message, true);
         }
     };
@@ -2097,6 +2109,128 @@
         return { valid: true, negativeItems: [] };
     };
 
+    /** 从 Content-Disposition 解析建议文件名（对齐 quotation-merge.js）。 */
+    const resolveZeroPriceSuggestedFileName = (disposition) => {
+        const fallback = `${exportZeroPriceQuotationNo || "报价单"}-零价询价.xlsx`;
+        let fileName = fallback;
+        const utf8Match = (disposition || "").match(/filename\*=UTF-8''([^;\s]+)/i);
+        if (utf8Match) {
+            fileName = decodeURIComponent(utf8Match[1]);
+        } else {
+            const plainMatch = (disposition || "").match(/filename="([^"]+)"/i)
+                || (disposition || "").match(/filename=([^;\s]+)/i);
+            if (plainMatch) {
+                fileName = plainMatch[1];
+            }
+        }
+        if (!/\.xlsx$/i.test(fileName)) {
+            fileName = `${fileName}.xlsx`;
+        }
+        return fileName;
+    };
+
+    /**
+     * 是否可用 File System Access「另存为」（Chrome/Edge + HTTPS/localhost，且非 iframe）。
+     */
+    const canUseSaveFilePicker = () => {
+        if (typeof window.showSaveFilePicker !== "function") {
+            return false;
+        }
+        if (window.isSecureContext === false) {
+            return false;
+        }
+        try {
+            return window.self === window.top;
+        } catch {
+            return false;
+        }
+    };
+
+    const triggerBrowserDownload = (blob, fileName) => {
+        const downloadUrl = window.URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = downloadUrl;
+        a.download = fileName;
+        a.style.display = "none";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.URL.revokeObjectURL(downloadUrl);
+    };
+
+    /**
+     * 先选路径再写入；不支持时返回 null；用户取消返回 "cancelled"。
+     * 必须在用户点击手势内同步发起，不可放在 await fetch 之后。
+     */
+    const pickSaveHandle = async (suggestedName) => {
+        if (!canUseSaveFilePicker()) {
+            return null;
+        }
+        try {
+            return await window.showSaveFilePicker({
+                suggestedName,
+                id: "panelflow-zero-price-inquiry-export",
+                startIn: "documents",
+                types: [{
+                    description: "Excel 工作簿",
+                    accept: {
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"]
+                    }
+                }]
+            });
+        } catch (err) {
+            if (err && (err.name === "AbortError" || err.name === "Abort")) {
+                return "cancelled";
+            }
+            return null;
+        }
+    };
+
+    if (exportZeroPriceBtn) {
+        exportZeroPriceBtn.addEventListener("click", async () => {
+            if (!rootSummaryMode || !exportZeroPriceUrl) {
+                setMessage("请先点击目录根节点进入项目元件汇总后再导出。", true);
+                return;
+            }
+
+            const suggestedName = `${exportZeroPriceQuotationNo || "报价单"}-零价询价.xlsx`;
+            try {
+                const handleOrStatus = await pickSaveHandle(suggestedName);
+                if (handleOrStatus === "cancelled") {
+                    setMessage("已取消导出。", false);
+                    return;
+                }
+
+                setMessage("正在生成零价询价 Excel...", false);
+                const response = await fetch(exportZeroPriceUrl, { method: "GET" });
+                const contentType = (response.headers.get("Content-Type") || "").toLowerCase();
+
+                if (!response.ok || contentType.includes("application/json")) {
+                    const payload = await response.json().catch(() => ({}));
+                    throw new Error(payload.message || "导出失败，请稍后重试");
+                }
+
+                const blob = await response.blob();
+                const fileName = resolveZeroPriceSuggestedFileName(response.headers.get("Content-Disposition"))
+                    || suggestedName;
+
+                if (handleOrStatus) {
+                    const writable = await handleOrStatus.createWritable();
+                    await writable.write(blob);
+                    await writable.close();
+                    setMessage(`零价询价表已保存：${handleOrStatus.name || fileName}`, false);
+                    return;
+                }
+
+                triggerBrowserDownload(blob, fileName);
+                setMessage("零价询价表已生成，请在浏览器下载文件夹中查看。", false);
+            } catch (error) {
+                const message = error instanceof Error ? error.message : "导出失败";
+                setMessage(message, true);
+            }
+        });
+    }
+
     if (saveSummaryBtn) {
         saveSummaryBtn.addEventListener("click", async () => {
             if (!summaryMode || !saveProjectSummaryUrl) {
@@ -2550,6 +2684,7 @@
     const hotAttrContainer = document.getElementById("hot-attr-container");
     const syncHousingSpecBtn = document.getElementById("sync-housing-spec-btn");
     const autoFillL2PriceBtn = document.getElementById("auto-fill-l2-price-btn");
+    const calcPackagingFeeBtn = document.getElementById("calc-packaging-fee-btn");
     const attrNodeLabelEl = document.getElementById("attr-node-label");
     const attrNodeTotalEl = document.getElementById("attr-node-total");
     const viewCabinetBtn = document.getElementById("view-cabinet-btn");
@@ -2954,8 +3089,14 @@
         ...ATTR_VALUE_COLS.slice(1)
     ];
 
+    const ATTR_VALUE_COLS_PACKAGING = [
+        { data: "x_ggxh", title: "规格型号(H*W*D)", width: 180 },
+        ...ATTR_VALUE_COLS.slice(1)
+    ];
+
     const ATTR_COLS = [ATTR_CABINET_COL, ...ATTR_VALUE_COLS];
     const ATTR_COLS_HOUSING = [ATTR_CABINET_COL, ATTR_KTLX_COL, ...ATTR_VALUE_COLS_HOUSING];
+    const ATTR_COLS_PACKAGING = [ATTR_CABINET_COL, ...ATTR_VALUE_COLS_PACKAGING];
 
     const HOUSING_DIM = {
         example: "2000*800*600",
@@ -2999,6 +3140,7 @@
     };
 
     const isHousingAttrView = () => currentAttrXlx === 13;
+    const isPackagingAttrView = () => currentAttrXlx === 15;
 
     // 点击壳体「规格型号」列 → 信息栏显示估算参考价（不写库）
     let housingEstimateTimer = 0;
@@ -3076,7 +3218,11 @@
         }, 180);
     };
 
-    const getAttrColumns = () => (isHousingAttrView() ? ATTR_COLS_HOUSING : ATTR_COLS);
+    const getAttrColumns = () => {
+        if (isHousingAttrView()) return ATTR_COLS_HOUSING;
+        if (isPackagingAttrView()) return ATTR_COLS_PACKAGING;
+        return ATTR_COLS;
+    };
 
     const refreshKtlxSummaryBadge = (counts) => {
         const el = document.getElementById("ktlx-summary-badge");
@@ -3225,11 +3371,15 @@
             updateAttrTotal();
             // 仅「壳体」(x_lx=13) 显示同步尺寸 / 引用历史壳体价格 与壳体提示
             const showHousingTools = xlx === 13 || attrName === "壳体";
+            const showPackagingTools = xlx === 15 || attrName === "包装";
             if (syncHousingSpecBtn) {
                 syncHousingSpecBtn.classList.toggle("d-none", !showHousingTools);
             }
             if (autoFillL2PriceBtn) {
                 autoFillL2PriceBtn.classList.toggle("d-none", !showHousingTools);
+            }
+            if (calcPackagingFeeBtn) {
+                calcPackagingFeeBtn.classList.toggle("d-none", !showPackagingTools);
             }
             const ktlxHint = document.getElementById("attr-ktlx-hint");
             if (ktlxHint) {
@@ -3239,6 +3389,7 @@
             if (attrNodeLabelEl) attrNodeLabelEl.textContent = "加载失败";
             if (syncHousingSpecBtn) syncHousingSpecBtn.classList.add("d-none");
             if (autoFillL2PriceBtn) autoFillL2PriceBtn.classList.add("d-none");
+            if (calcPackagingFeeBtn) calcPackagingFeeBtn.classList.add("d-none");
             document.getElementById("attr-ktlx-hint")?.classList.add("d-none");
         }
     };
@@ -3333,7 +3484,9 @@
             if (!confirm(
                 "请确认：壳体「规格型号」按 高*宽*深（H*W*D）填写。\n"
                 + `示例：${HOUSING_DIM.example}\n\n`
-                + "将检查格式与尺寸范围，规范化分隔符为 *，并同步到各柜器件下的柜/台/箱/盒元件（单价为 0）。\n"
+                + "将检查格式与尺寸范围，规范化分隔符为 *，并同步到：\n"
+                + "1）各柜器件下的柜/台/箱/盒元件（单价为 0）\n"
+                + "2）各柜「包装」属性的规格型号\n"
                 + "是否继续？"
             )) {
                 return;
@@ -3474,6 +3627,58 @@
             } finally {
                 autoFillL2PriceBtn.disabled = false;
                 if (syncHousingSpecBtn) syncHousingSpecBtn.disabled = false;
+            }
+        });
+    }
+
+    // ── 计算包装费用（仅单价为 0）──
+    if (calcPackagingFeeBtn) {
+        calcPackagingFeeBtn.addEventListener("click", async () => {
+            const calcUrl = (calcPackagingFeeBtn.dataset.calcUrl || "").trim();
+            const quotationNo = (calcPackagingFeeBtn.dataset.quotationNo
+                || hotAttrContainer?.dataset.quotationNo
+                || leafQuotationNo
+                || "").trim();
+            if (!calcUrl || !quotationNo) {
+                setMessage("包装费用计算接口未配置", true);
+                return;
+            }
+            if (!isPackagingAttrView() || !hotAttr) {
+                setMessage("请先在属性视图中打开「包装」", true);
+                return;
+            }
+            if (!confirm(
+                "将按规格 (H+300)×(W+200)×(D+200) 查包装费率表计算费用，\n"
+                + "仅填充单价为 0 的行。是否继续？"
+            )) {
+                return;
+            }
+
+            calcPackagingFeeBtn.disabled = true;
+            setMessage("正在计算包装费用…", false);
+            try {
+                clearTimeout(attrSaveTimer);
+                await saveAttrItems({ throwOnError: true });
+
+                const token = getAntiForgeryToken();
+                const response = await fetch(calcUrl, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        ...(token ? { RequestVerificationToken: token } : {})
+                    },
+                    body: JSON.stringify({ quotationNo })
+                });
+                const payload = await response.json().catch(() => ({}));
+                if (!response.ok || payload.success === false) {
+                    throw new Error(payload.message || "计算包装费用失败");
+                }
+                setMessage(payload.message || "包装费用计算完成", false);
+                await loadAttributeItems(15, "包装");
+            } catch (error) {
+                setMessage(error instanceof Error ? error.message : "计算包装费用失败", true);
+            } finally {
+                calcPackagingFeeBtn.disabled = false;
             }
         });
     }

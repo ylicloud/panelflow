@@ -117,7 +117,15 @@ BJFAT.fabh = 2026-02-012
 - 填价进度：元件行 `x_bj_dj > 0` 视为已填价
 - 历史价 / 自动填价：元件行且 `x_wzdh` 非空
 
-属性视图（FillPrice）：按 Level 2 行的 `x_lx` 跨柜分组（跳过 `x_lx = 1` 的器件行）。
+属性视图（FillPrice）：按 Level 2 行的 `x_lx` 跨柜分组（跳过 `x_lx = 1` 的器件行；器件总览用柜体视图根节点「项目元件汇总」，不做属性视图双入口）。
+
+**项目元件汇总 / 填价进度口径**（`GetProjectComponentSummary`、`GetProjectFillProgress`）：
+
+- 12 位编码且中间四位 `0001`
+- **排除** `x_mc` 全等为「柜 / 台 / 箱 / 盒」的同步壳体简称 L3（`BjbKtlxHelper.IsShortName`，单价恒 0、不参与填价）
+- 进度看板与汇总列表使用同一排除规则，避免未填价被简称行污染
+
+**零价询价导出**（`ExportZeroPriceInquiryExcel`）：上述口径 + `x_bj_dj = 0`，按名称+规格汇总 `SUM(x_sl)`，Excel 仅三列：元件名称、规格型号、数量。FillPrice 根节点汇总视图提供按钮；HTTPS 下可另存为选路径，HTTP(IP) 回退浏览器下载文件夹（同 MergeExcel）。
 
 ### 3.1 柜体类型 `x_ktlx`（与 `x_lx` 分离）
 
@@ -174,8 +182,8 @@ Level 1 单元行上的 **柜 / 台 / 箱 / 盒** 身份由可空列 `x_ktlx` �
 | 功能 | 涉及的 BJB 层级 / 字段 |
 |------|------------------------|
 | 导入元件 Excel | 生成 Level 1 柜 + Level 2 五类 + Level 3 元件行 |
-| 填写报价 FillPrice | L1 柜 → 附加费用（8 位无子行）；L2「器件」→ 12 位元件表 |
-| 报价单详情 Details | 同 FillPrice 布局，只读 |
+| 填写报价 FillPrice | L1 柜 → 附加费用（8 位无子行）；L2「器件」→ 12 位元件表；根节点 → 项目元件汇总 / 零价询价导出 |
+| 报价单详情 Details | 同 FillPrice 布局，只读（可导出零价询价） |
 | 结构维护 | 增删改 L1/L2/L3 通用项，`x_bm` 重编码 |
 | 引用历史报价 / 自动填价 | `x_lx=11` 元件行 + `x_wzdh` / `x_ggxh` |
 | 报价单汇总 | 读 `BJB` 写入 `BJB_HZB`、`BJB_XMYJB` 等（见 `pb9报价单汇总与重排流程分析.md`） |
@@ -186,6 +194,8 @@ Level 1 单元行上的 **柜 / 台 / 箱 / 盒** 身份由可空列 `x_ktlx` �
 - 结构写回：`QuotationStructureService`
 - 柜内元件 API：`GetCabinetComponents`（12 位、`x_bm` 前缀匹配）
 - 附加费用 API：`GetCabinetAdditionalItems`（8 位、无 12 位子行）
+- 项目元件汇总：`GetProjectComponentSummary`（排除柜/台/箱/盒简称行）
+- 零价询价导出：`ExportZeroPriceInquiryExcel`
 
 ---
 

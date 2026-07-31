@@ -5,7 +5,7 @@ namespace PanelFlow.Web.Models.Quotation;
 /// </summary>
 public sealed class ProjectFillProgressDto
 {
-    /// <summary>元件行总数（x_lx=11 且 x_bm 长度=12 且 Substring(4,4)="0001"）</summary>
+    /// <summary>元件行总数（x_lx=11 且 x_bm 长度=12 且 Substring(4,4)="0001"，排除 x_mc∈{柜,台,箱,盒}）</summary>
     public int TotalRows { get; init; }
 
     /// <summary>已填价行数（x_bj_dj &gt; 0）</summary>
