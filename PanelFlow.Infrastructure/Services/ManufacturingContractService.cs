@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using PanelFlow.Core.Interfaces;
 using PanelFlow.Core.Models;
+using PanelFlow.Core.Utilities;
 using PanelFlow.Infrastructure.Data;
 using PanelFlow.Infrastructure.Entities;
 
@@ -71,6 +72,8 @@ public class ManufacturingContractService : IManufacturingContractService
                     item.Quoter = quoter;
                 }
             }
+
+            await FillUnitTypeSummariesAsync(items, planNos);
         }
 
         return new PagedResult<ManufacturingContractDto>
@@ -195,6 +198,39 @@ WHERE fabh = {quotePlanNo}");
         {
             await tx.RollbackAsync();
             throw;
+        }
+    }
+
+    /// <summary>
+    /// 按关联报价方案号批量统计 Level1 的 x_ktlx，写入 UnitTypeSummary（不读 XMYLB.htqj_*）。
+    /// </summary>
+    private async Task FillUnitTypeSummariesAsync(
+        List<ManufacturingContractDto> items,
+        List<string> planNos)
+    {
+        var raw = await _db.BjbItems
+            .AsNoTracking()
+            .Where(x => planNos.Contains(x.fabh) && x.x_ktlx != null)
+            .Select(x => new
+            {
+                Fabh = (x.fabh ?? string.Empty).Trim(),
+                Code = (x.x_bm ?? string.Empty).Trim(),
+                x.x_ktlx
+            })
+            .ToListAsync();
+
+        var pairs = raw
+            .Where(x => x.Code.Length == 4 && x.Code is not ("0" or "9999"))
+            .Select(x => (x.Fabh, x.x_ktlx));
+
+        var byFabh = BjbKtlxHelper.AggregateByKey(pairs);
+        foreach (var item in items)
+        {
+            var planNo = (item.QuotationPlanNo ?? string.Empty).Trim();
+            if (planNo.Length > 0 && byFabh.TryGetValue(planNo, out var summary))
+            {
+                item.UnitTypeSummary = BjbKtlxHelper.FormatSummary(summary);
+            }
         }
     }
 
