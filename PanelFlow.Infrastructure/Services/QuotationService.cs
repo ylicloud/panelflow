@@ -3,6 +3,7 @@ using Microsoft.Data.SqlClient;
 using PanelFlow.Core.Interfaces;
 using PanelFlow.Core.Models;
 using PanelFlow.Core.Rules;
+using PanelFlow.Core.Utilities;
 using PanelFlow.Infrastructure.Data;
 using PanelFlow.Infrastructure.Entities;
 
@@ -78,6 +79,8 @@ public class QuotationService : IQuotationService
             })
             .ToListAsync();
 
+        await FillUnitTypeSummariesAsync(items);
+
         return new PagedResult<QuotationDto>
         {
             Page = page,
@@ -86,6 +89,51 @@ public class QuotationService : IQuotationService
             TotalPages = totalPages,
             Items = items
         };
+    }
+
+    /// <summary>
+    /// 按当前页报价单号批量统计 Level1 的 x_ktlx（柜/台/箱/盒），写入 UnitTypeSummary。
+    /// </summary>
+    private async Task FillUnitTypeSummariesAsync(List<QuotationDto> items)
+    {
+        if (items.Count == 0)
+        {
+            return;
+        }
+
+        var fabhs = items
+            .Select(i => i.QuotationNo)
+            .Where(f => !string.IsNullOrWhiteSpace(f))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (fabhs.Count == 0)
+        {
+            return;
+        }
+
+        var raw = await _db.BjbItems
+            .AsNoTracking()
+            .Where(x => fabhs.Contains(x.fabh) && x.x_ktlx != null)
+            .Select(x => new
+            {
+                Fabh = (x.fabh ?? string.Empty).Trim(),
+                Code = (x.x_bm ?? string.Empty).Trim(),
+                x.x_ktlx
+            })
+            .ToListAsync();
+
+        var pairs = raw
+            .Where(x => x.Code.Length == 4 && x.Code is not ("0" or "9999"))
+            .Select(x => (x.Fabh, x.x_ktlx));
+
+        var byFabh = BjbKtlxHelper.AggregateByKey(pairs);
+        foreach (var item in items)
+        {
+            if (byFabh.TryGetValue(item.QuotationNo, out var summary))
+            {
+                item.UnitTypeSummary = BjbKtlxHelper.FormatSummary(summary);
+            }
+        }
     }
 
     public async Task<QuotationDto?> GetByQuotationNoAsync(string quotationNo)

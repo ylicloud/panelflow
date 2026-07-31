@@ -18,4 +18,7 @@ public class QuotationDto
     public string ContactPhone { get; set; } = string.Empty;
     public decimal PlanType { get; set; }
     public int CurrentStatus { get; set; }
+
+    /// <summary>控制单元柜/台/箱/盒汇总，如「5柜3台2箱」；无则空。</summary>
+    public string UnitTypeSummary { get; set; } = string.Empty;
 }

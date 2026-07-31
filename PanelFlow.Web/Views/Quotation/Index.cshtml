@@ -86,6 +86,7 @@
                 <th style="width: 70px;">序号</th>
                 <th>报价单编号</th>
                 <th>报价单名称</th>
+                <th>控制单元</th>
                 <th>客户编号</th>
                 <th>客户名称</th>
                 <th>联系人</th>
@@ -98,7 +99,7 @@
             @if (Model.Items.Count == 0)
             {
                 <tr>
-                    <td colspan="9" class="text-center text-muted py-4">暂无报价单数据</td>
+                    <td colspan="10" class="text-center text-muted py-4">暂无报价单数据</td>
                 </tr>
             }
             else
@@ -114,6 +115,7 @@
                             <a href="@Url.Action("Details", new { id = item.QuotationNo })">@item.QuotationNo</a>
                         </td>
                         <td>@(string.IsNullOrWhiteSpace(item.QuotationName) ? "—" : item.QuotationName)</td>
+                        <td class="small">@(string.IsNullOrWhiteSpace(item.UnitTypeSummary) ? "—" : item.UnitTypeSummary)</td>
                         <td>@(string.IsNullOrWhiteSpace(item.CustomerNo) ? "—" : item.CustomerNo)</td>
                         <td>@(string.IsNullOrWhiteSpace(item.CustomerName) ? "—" : item.CustomerName)</td>
                         <td>@(string.IsNullOrWhiteSpace(item.ContactName) ? "—" : item.ContactName)</td>
@@ -198,6 +200,7 @@
                     <a href="@Url.Action("Details", new { id = item.QuotationNo })">@item.QuotationNo</a>
                 </div>
                 <div class="small text-muted">报价单名称：@(string.IsNullOrWhiteSpace(item.QuotationName) ? "—" : item.QuotationName)</div>
+                <div class="small text-muted">控制单元：@(string.IsNullOrWhiteSpace(item.UnitTypeSummary) ? "—" : item.UnitTypeSummary)</div>
                 <div class="small text-muted">客户编号：@(string.IsNullOrWhiteSpace(item.CustomerNo) ? "—" : item.CustomerNo)</div>
                 <div class="small text-muted">客户名称：@(string.IsNullOrWhiteSpace(item.CustomerName) ? "—" : item.CustomerName)</div>
                 <div class="small text-muted">联系人：@(string.IsNullOrWhiteSpace(item.ContactName) ? "—" : item.ContactName)</div>
