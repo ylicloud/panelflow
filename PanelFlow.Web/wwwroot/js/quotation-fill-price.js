@@ -2892,10 +2892,19 @@
     };
     const KTLX_VALUE_TO_LABEL = { 1: "柜", 2: "台", 3: "箱", 4: "盒" };
 
+    /** 列排序后 renderer 的 row 为视觉行，取源数据须转物理行。 */
+    const resolveHotPhysicalRow = (instance, visualRow) => {
+        if (instance && typeof instance.toPhysicalRow === "function") {
+            const p = instance.toPhysicalRow(visualRow);
+            if (p != null && p >= 0) return p;
+        }
+        return visualRow;
+    };
+
     const ATTR_CABINET_COL = {
         data: "cabinetName", title: "控制柜", readOnly: true, width: 110,
         renderer(instance, td, row) {
-            const rowData = instance.getSourceDataAtRow(row) || {};
+            const rowData = instance.getSourceDataAtRow(resolveHotPhysicalRow(instance, row)) || {};
             if (rowData.isPlaceholder) {
                 td.textContent = "（无此项）";
                 td.className = "ht-placeholder-row";
@@ -2924,7 +2933,7 @@
         {
             data: "_amount", title: "金额", readOnly: true, width: 90,
             renderer: (instance, td, row) => {
-                const rowData = instance.getSourceDataAtRow(row) || {};
+                const rowData = instance.getSourceDataAtRow(resolveHotPhysicalRow(instance, row)) || {};
                 if (rowData.isPlaceholder) { td.textContent = ""; td.style.backgroundColor = "#f8f9fa"; return td; }
                 const price = parseFloat(rowData.x_bj_dj) || 0;
                 const qty = parseFloat(rowData.x_sl) || 0;
