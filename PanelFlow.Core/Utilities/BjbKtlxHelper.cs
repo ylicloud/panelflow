@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace PanelFlow.Core.Utilities;
 
 /// <summary>
@@ -5,6 +7,21 @@ namespace PanelFlow.Core.Utilities;
 /// </summary>
 public static class BjbKtlxHelper
 {
+    /// <summary>柜/台/箱/盒数量汇总（不含「其他」）。</summary>
+    public readonly record struct KtlxCountSummary(int Cabinet, int Console, int Box, int Case)
+    {
+        public int Total => Cabinet + Console + Box + Case;
+
+        public KtlxCountSummary Add(int? ktlx) => ktlx switch
+        {
+            BjbKtlxHelper.Cabinet => this with { Cabinet = Cabinet + 1 },
+            BjbKtlxHelper.Console => this with { Console = Console + 1 },
+            BjbKtlxHelper.Box => this with { Box = Box + 1 },
+            BjbKtlxHelper.Case => this with { Case = Case + 1 },
+            _ => this
+        };
+    }
+
     public const int Cabinet = 1;   // 控制柜
     public const int Console = 2;   // 操作台
     public const int Box = 3;       // 操作箱
@@ -132,4 +149,74 @@ public static class BjbKtlxHelper
 
         return Other;
     }
+
+    /// <summary>
+    /// 从若干 x_ktlx 值累计柜/台/箱/盒数量（忽略 null、其他、非法值）。
+    /// </summary>
+    public static KtlxCountSummary CountFromValues(IEnumerable<int?> ktlxValues)
+    {
+        var summary = new KtlxCountSummary();
+        if (ktlxValues == null)
+        {
+            return summary;
+        }
+
+        foreach (var ktlx in ktlxValues)
+        {
+            summary = summary.Add(ktlx);
+        }
+
+        return summary;
+    }
+
+    /// <summary>
+    /// 按业务键（如 fabh）分组累计柜/台/箱/盒数量。
+    /// </summary>
+    public static Dictionary<string, KtlxCountSummary> AggregateByKey(
+        IEnumerable<(string Key, int? Ktlx)> rows,
+        StringComparer? keyComparer = null)
+    {
+        var comparer = keyComparer ?? StringComparer.OrdinalIgnoreCase;
+        var map = new Dictionary<string, KtlxCountSummary>(comparer);
+        if (rows == null)
+        {
+            return map;
+        }
+
+        foreach (var (key, ktlx) in rows)
+        {
+            var k = (key ?? string.Empty).Trim();
+            if (k.Length == 0)
+            {
+                continue;
+            }
+
+            map.TryGetValue(k, out var summary);
+            map[k] = summary.Add(ktlx);
+        }
+
+        return map;
+    }
+
+    /// <summary>
+    /// 格式化为「5柜3台2箱」；数量为 0 的类型省略；全 0 返回空串。
+    /// </summary>
+    public static string FormatSummary(KtlxCountSummary summary)
+    {
+        if (summary.Total == 0)
+        {
+            return string.Empty;
+        }
+
+        var sb = new StringBuilder(16);
+        if (summary.Cabinet > 0) sb.Append(summary.Cabinet).Append('柜');
+        if (summary.Console > 0) sb.Append(summary.Console).Append('台');
+        if (summary.Box > 0) sb.Append(summary.Box).Append('箱');
+        if (summary.Case > 0) sb.Append(summary.Case).Append('盒');
+        return sb.ToString();
+    }
+
+    /// <summary>见 <see cref="FormatSummary(KtlxCountSummary)"/>。</summary>
+    public static string FormatSummary(IEnumerable<int?> ktlxValues) =>
+        FormatSummary(CountFromValues(ktlxValues));
 }
