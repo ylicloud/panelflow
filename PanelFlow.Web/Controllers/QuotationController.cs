@@ -631,6 +631,7 @@ public class QuotationController : Controller
                 Code = l1.Code,
                 Name = string.IsNullOrWhiteSpace(l1.Name) ? l1.Code : l1.Name,
                 NodeType = level1WithChildren.Contains(l1.Code) ? "cabinet" : "leaf",
+                Ktlx = l1.Ktlx,
                 Level2Children = children
             };
         }).ToList();
@@ -1513,6 +1514,84 @@ WHERE fabh = {quotationNo}
             .ToList();
 
         return Ok(new { success = true, rows = components });
+    }
+
+    /// <summary>
+    /// 柜体视图：按 x_bm 自动保存 12 位元件行的名称/规格/单位/数量/浮动/厂家（不含单价，单价走既有同步路径）。
+    /// 规格变更时重算 x_wzdh；并按当前单价与浮动回写 x_dj。
+    /// </summary>
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> SaveCabinetComponentFields([FromBody] SaveCabinetComponentFieldsRequest? request)
+    {
+        if (request == null || string.IsNullOrWhiteSpace(request.QuotationNo))
+            return BadRequest(new { success = false, message = "请求参数不完整" });
+        if (request.Items == null || request.Items.Count == 0)
+            return Ok(new { success = true, message = "无需更新", affected = 0 });
+
+        var quotationNo = request.QuotationNo.Trim();
+
+        var loginUser = HttpContext.Session.GetLoginUser();
+        if (loginUser == null)
+            return Unauthorized(new { success = false, message = "请先登录" });
+
+        var dto = await _quotationService.GetByQuotationNoAsync(quotationNo);
+        if (dto == null)
+            return BadRequest(new { success = false, message = "报价单不存在" });
+        if (dto.CurrentStatus == 10)
+            return BadRequest(new { success = false, message = "已成立的报价单不允许修改" });
+
+        var loginUserName = (loginUser.UserName ?? string.Empty).Trim();
+        var loginRole = (loginUser.RoleName ?? string.Empty).Trim();
+        var isAdmin = string.Equals(loginRole, RoleNames.Admin, StringComparison.OrdinalIgnoreCase);
+        var owner = (dto.Quoter ?? string.Empty).Trim();
+        if (!isAdmin && !string.Equals(owner, loginUserName, StringComparison.OrdinalIgnoreCase))
+            return StatusCode(403, new { success = false, message = "无权修改此报价单" });
+
+        await using var tx = await _db.Database.BeginTransactionAsync();
+        try
+        {
+            var affected = 0;
+            foreach (var item in request.Items)
+            {
+                var code = (item.Code ?? string.Empty).Trim();
+                if (code.Length != 12 || code.Substring(4, 4) != "0001")
+                    continue;
+
+                var name = string.IsNullOrWhiteSpace(item.Name) ? " " : item.Name.Trim();
+                var spec = string.IsNullOrWhiteSpace(item.Spec) ? " " : item.Spec.Trim();
+                var unit = string.IsNullOrWhiteSpace(item.Unit) ? " " : item.Unit.Trim();
+                var vendor = string.IsNullOrWhiteSpace(item.Vendor) ? " " : item.Vendor.Trim();
+                var wzdh = SpecNormalizer.Normalize(spec);
+                if (string.IsNullOrWhiteSpace(wzdh))
+                    wzdh = " ";
+                var dj = item.Price * (1 + item.FloatRate / 100m);
+
+                affected += await _db.Database.ExecuteSqlInterpolatedAsync($@"
+UPDATE BJB SET
+    x_mc     = {name},
+    x_ggxh   = {spec},
+    x_dw     = {unit},
+    x_sl     = {item.Qty},
+    x_fdds   = {item.FloatRate},
+    x_sccj   = {vendor},
+    x_wzdh   = {wzdh},
+    x_dj     = {dj}
+WHERE fabh = {quotationNo}
+  AND LTRIM(RTRIM(x_bm)) = {code}
+  AND LEN(LTRIM(RTRIM(x_bm))) = 12
+  AND SUBSTRING(LTRIM(RTRIM(x_bm)), 5, 4) = '0001'");
+            }
+
+            await tx.CommitAsync();
+            return Ok(new { success = true, message = $"已保存 {affected} 条元件字段", affected });
+        }
+        catch (Exception ex)
+        {
+            await tx.RollbackAsync();
+            _logger.LogError(ex, "SaveCabinetComponentFields 失败。quotationNo={QuotationNo}", quotationNo);
+            return StatusCode(500, new { success = false, message = $"保存失败：{ex.Message}" });
+        }
     }
 
     /// <summary>
@@ -5141,4 +5220,22 @@ public class LeafItemUpdateRow
 
     /// <summary>为 true 时更新对应柜的 x_ktlx（允许 Ktlx=null 清空）。</summary>
     public bool UpdateKtlx { get; set; }
+}
+
+public class SaveCabinetComponentFieldsRequest
+{
+    public string QuotationNo { get; set; } = string.Empty;
+    public List<CabinetComponentFieldRow> Items { get; set; } = [];
+}
+
+public class CabinetComponentFieldRow
+{
+    public string Code { get; set; } = string.Empty;
+    public string? Name { get; set; }
+    public string? Spec { get; set; }
+    public string? Unit { get; set; }
+    public decimal Price { get; set; }
+    public decimal Qty { get; set; }
+    public decimal FloatRate { get; set; }
+    public string? Vendor { get; set; }
 }

@@ -52,6 +52,8 @@
     const fillProgressUrl = (fillProgressBadgeEl?.dataset.progressUrl || "").trim();
     const wzdhSyncStatsUrl = (container.dataset.wzdhSyncStatsUrl || "").trim();
     const applyPriceByWzdhUrl = (container.dataset.applyPriceByWzdhUrl || "").trim();
+    const saveCabinetFieldsUrl = (container.dataset.saveCabinetFieldsUrl || "").trim();
+    const cabinetQuotationNo = (container.dataset.quotationNo || "").trim();
 
     const BASE_HEADERS_8 = ["序号", "名称", "规格", "单位", "单价", "数量", "金额", "报价浮动", "厂家"];
     const BASE_HEADERS_9 = ["序号", "名称", "规格", "单位", "单价", "参考价格", "数量", "金额", "报价浮动", "厂家"];
@@ -76,6 +78,10 @@
     let summaryOriginalRows = [];
     /** 当前柜体视图中每行对应的 x_wzdh（用于历史价格匹配） */
     let currentRowWzdh = [];
+    /** 当前柜体视图中每行对应的 x_bm（12 位元件编码，用于字段自动保存） */
+    let currentRowCodes = [];
+    let cabinetFieldSaveTimer = 0;
+    let cabinetFieldSaveInFlight = false;
     /** 当前柜体视图中每行对应的完整参考价格数据（含 avg/min/max/count，用于 tooltip） */
     let currentReferencePriceData = [];
     /** 前端内存中的控制柜列表 [{code, name}]，用于增删改管理 */
@@ -134,20 +140,25 @@
         const buttons = treeChildrenContainer.querySelectorAll("button.tree-node-link[data-unit-no]");
         buttons.forEach((btn) => {
             const code = (btn.getAttribute("data-unit-no") || "").trim();
-            const nameEl = btn.childNodes;
-            // 提取名称文本（去掉编码部分）
+            const ktlxRaw = (btn.getAttribute("data-ktlx") || "").trim();
+            const ktlx = ktlxRaw ? parseInt(ktlxRaw, 10) : null;
             let name = btn.textContent.trim();
             // 去掉末尾的 (xxxx) 编码
             const codeMatch = name.match(/\(([^)]+)\)\s*$/);
             if (codeMatch) {
                 name = name.replace(codeMatch[0], "").trim();
             }
-            // 去掉前面的点号图标文本
+            // 去掉前面的点号图标文本或柜/台/箱/盒徽章
             if (name.startsWith("•") || name.startsWith("·")) {
                 name = name.substring(1).trim();
             }
+            name = name.replace(/^[柜台箱盒]\s*/, "").trim();
             if (code) {
-                cabinetList.push({ code, name });
+                cabinetList.push({
+                    code,
+                    name,
+                    ktlx: Number.isFinite(ktlx) ? ktlx : null
+                });
             }
         });
     };
@@ -163,6 +174,14 @@
         });
         const next = maxCode + 1;
         return next.toString().padStart(4, "0");
+    };
+
+    const KTLX_SHORT_LABEL = { 1: "柜", 2: "台", 3: "箱", 4: "盒" };
+
+    const formatKtlxBadgeHtml = (ktlx) => {
+        const short = KTLX_SHORT_LABEL[ktlx];
+        if (!short) return `<i class="bi bi-dot"></i>`;
+        return `<span class="oa-ktlx-badge oa-ktlx-${Number(ktlx)}">${short}</span>`;
     };
 
     /** 重新渲染目录树子节点 */
@@ -188,10 +207,13 @@
             btn.type = "button";
             btn.className = "tree-node-link";
             btn.setAttribute("data-unit-no", cab.code);
+            if (cab.ktlx != null) {
+                btn.setAttribute("data-ktlx", String(cab.ktlx));
+            }
             if (cab.code === selectedCabinetCode) {
                 btn.classList.add("tree-node-link-selected");
             }
-            btn.innerHTML = `<i class="bi bi-dot"></i>${escapeHtml(cab.name)}<span class="ms-1">(${escapeHtml(cab.code)})</span>`;
+            btn.innerHTML = `${formatKtlxBadgeHtml(cab.ktlx)}${escapeHtml(cab.name)}<span class="ms-1 text-muted small">(${escapeHtml(cab.code)})</span>`;
             li.appendChild(btn);
             treeChildrenContainer.appendChild(li);
         });
@@ -345,7 +367,7 @@
     const addCabinet = () => {
         const code = getNextCabinetCode();
         const name = `控制柜${code}`;
-        cabinetList.push({ code, name });
+        cabinetList.push({ code, name, ktlx: null });
         cabinetDataMap[code] = [];
         renderTreeChildren();
         setMessage(`已新增控制柜 ${name}（${code}），请点击保存以写入数据库。`, false);
@@ -395,8 +417,9 @@
         // 使用 setDataAtCell 设置整行数据
         const changes = emptyRow.map((val, col) => [rowCount, col, val]);
         hot.setDataAtCell(changes, "addRow");
-        // 同步 currentRowWzdh
+        // 同步 currentRowWzdh / currentRowCodes（新行尚无 x_bm，字段保存会跳过）
         currentRowWzdh.push("");
+        currentRowCodes.push("");
         setMessage(`已在末尾新增第 ${newSeq} 行，请填写元件信息。`, false);
     };
 
@@ -431,6 +454,7 @@
         for (const r of rowsToDelete) {
             hot.alter("remove_row", r, 1);
             currentRowWzdh.splice(r, 1);
+            currentRowCodes.splice(r, 1);
         }
         recalcTotalAmount();
         setMessage(`已删除 ${rowsToDelete.length} 行元件数据，请点击保存以写入数据库。`, false);
@@ -439,6 +463,76 @@
     const getToken = () => {
         const tokenInput = saveForm ? saveForm.querySelector("input[name='__RequestVerificationToken']") : null;
         return tokenInput ? tokenInput.value : "";
+    };
+
+    /**
+     * 柜体视图：名称/规格/单位/数量/浮动/厂家自动保存（单价仍走 runCabinetPriceSync）。
+     */
+    const saveCabinetComponentFields = async (rowIndexes) => {
+        if (globalReadOnly || !saveCabinetFieldsUrl || !cabinetViewActive || !cabinetQuotationNo) {
+            return;
+        }
+        const indexes = [...new Set((rowIndexes || []).filter((r) => Number.isFinite(r) && r >= 0))];
+        if (indexes.length === 0) return;
+
+        const data = hot.getData();
+        const items = [];
+        for (const r of indexes) {
+            if (r >= data.length) continue;
+            const code = (currentRowCodes[r] || "").toString().trim();
+            if (code.length !== 12) continue;
+            const row = data[r];
+            if (!Array.isArray(row)) continue;
+            items.push({
+                code,
+                name: (row[1] ?? "").toString().trim(),
+                spec: (row[2] ?? "").toString().trim(),
+                unit: (row[3] ?? "").toString().trim(),
+                price: parseDecimalOrZero(row[colPrice()]),
+                qty: parseDecimalOrZero(row[colQty()]),
+                floatRate: parseDecimalOrZero(row[colFloat()]),
+                vendor: (row[colVendor()] ?? "").toString().trim()
+            });
+        }
+        if (items.length === 0) return;
+
+        if (cabinetFieldSaveInFlight) {
+            // 保存进行中则延后重试最新脏行
+            clearTimeout(cabinetFieldSaveTimer);
+            cabinetFieldSaveTimer = setTimeout(() => saveCabinetComponentFields(indexes), 400);
+            return;
+        }
+
+        cabinetFieldSaveInFlight = true;
+        try {
+            const response = await fetch(saveCabinetFieldsUrl, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    ...(getToken() ? { RequestVerificationToken: getToken() } : {})
+                },
+                body: JSON.stringify({
+                    quotationNo: cabinetQuotationNo,
+                    items
+                })
+            });
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok || payload.success === false) {
+                throw new Error(payload.message || "保存元件字段失败");
+            }
+            setMessage(payload.message || "元件字段已自动保存。", false);
+            refreshProgressDebounced();
+        } catch (error) {
+            const message = error instanceof Error ? error.message : "保存元件字段失败";
+            setMessage(message, true);
+        } finally {
+            cabinetFieldSaveInFlight = false;
+        }
+    };
+
+    const scheduleCabinetFieldSave = (rowIndexes) => {
+        clearTimeout(cabinetFieldSaveTimer);
+        cabinetFieldSaveTimer = setTimeout(() => saveCabinetComponentFields(rowIndexes), 600);
     };
 
     const readJsonResponse = async (response, fallbackMessage) => {
@@ -979,6 +1073,7 @@
 
     const mapComponentsToRows8 = (rows) => {
         currentRowWzdh = rows.map((x) => (x.x_wzdh ?? "").toString().trim());
+        currentRowCodes = rows.map((x) => (x.x_bm ?? "").toString().trim());
         return rows.map((x) => ([
             (x.seq ?? "").toString(),
             (x.x_mc ?? "").toString(),
@@ -2025,16 +2120,24 @@
         }
         if (!cabinetViewActive) return;
 
+        const fieldSaveCols = new Set([1, 2, 3, colQty(), colFloat(), colVendor()]);
         const triggerCols = new Set([colPrice(), colQty(), colFloat()]);
         const rowsToRecalc = new Set();
+        const rowsToFieldSave = new Set();
         let priceChanged = false;
         for (const [row, col] of changes) {
             if (triggerCols.has(col)) {
                 rowsToRecalc.add(row);
             }
+            if (fieldSaveCols.has(col)) {
+                rowsToFieldSave.add(row);
+            }
             if (col === colPrice()) {
                 priceChanged = true;
             }
+        }
+        if (rowsToFieldSave.size > 0) {
+            scheduleCabinetFieldSave([...rowsToFieldSave]);
         }
         if (rowsToRecalc.size > 0) {
             const cPrice = colPrice();

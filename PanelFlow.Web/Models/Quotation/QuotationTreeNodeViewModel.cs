@@ -6,6 +6,8 @@ public class QuotationTreeNodeViewModel
     public string Name { get; set; } = string.Empty;
     /// <summary>"cabinet"=有Level 2子行的控制柜；"leaf"=无子行的费用项（如运费）</summary>
     public string NodeType { get; set; } = "cabinet";
+    /// <summary>Level1 柜体类型（BJB.x_ktlx）；费用项等可为 null。</summary>
+    public int? Ktlx { get; set; }
     public List<QuotationTreeLevel2NodeViewModel> Level2Children { get; set; } = [];
 }
 
