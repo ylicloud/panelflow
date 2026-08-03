@@ -2067,6 +2067,10 @@
         }
         // 根节点项目元件汇总：点行高亮左侧使用该元件的控制柜
         if (rootSummaryMode) {
+            // 点「单价」列只编辑，不弹使用柜抽屉，避免抢走编辑焦点
+            if (cStart === ROOT_COL_PRICE && cEnd === ROOT_COL_PRICE) {
+                return;
+            }
             loadRootSummaryComponentUsage(r);
             return;
         }
