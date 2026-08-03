@@ -1855,17 +1855,72 @@ ORDER BY b.x_bm",
     }
 
     /// <summary>
-    /// 查询某个元件（按标准化指纹 x_wzdh 识别）在本报价单内被哪些控制柜使用。
-    /// 口径（Req 17）：使用 x_wzdh 作为元件识别字段，与 STD_PRICE_HISTORY 匹配口径完全统一；
-    /// 不参与 价格 / 浮动率 / 厂家 等比较——同一型号在不同柜的价格/厂家差异不影响识别。
-    /// 当 x_wzdh 为空时拒绝查询（型号未填则无法识别为"同一元件"）。
+    /// 查询某个元件在本报价单内被哪些控制柜使用。
+    /// 优先按 codes（逗号分隔的 12 位 x_bm，来自汇总 matchKey）定位分组内行；
+    /// 否则按标准化指纹 x_wzdh 识别（Req 17）。
     /// </summary>
     [HttpGet]
-    public async Task<IActionResult> GetProjectComponentUsage(string id, string wzdh)
+    public async Task<IActionResult> GetProjectComponentUsage(string id, string? wzdh = null, string? codes = null)
     {
         var quotationNo = (id ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(quotationNo))
             return BadRequest(new { success = false, message = "报价单编号不能为空" });
+
+        var codeList = (codes ?? string.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        if (codeList.Count > 0)
+        {
+            var codeSet = new HashSet<string>(codeList, StringComparer.Ordinal);
+            var rowsByCodes = await _db.BjbItems
+                .AsNoTracking()
+                .Where(x => x.fabh == quotationNo)
+                .Select(x => new
+                {
+                    Code = (x.x_bm ?? string.Empty).Trim(),
+                    Name = (x.x_mc ?? string.Empty).Trim(),
+                    Qty = x.x_sl ?? 0m,
+                    Price = x.x_bj_dj ?? 0m,
+                    Vendor = (x.x_sccj ?? string.Empty).Trim(),
+                    Lx = x.x_lx
+                })
+                .ToListAsync();
+
+            var cabinetNamesByCode = rowsByCodes
+                .Where(x => x.Code.Length == 4 && x.Code != "9999")
+                .GroupBy(x => x.Code)
+                .ToDictionary(
+                    g => g.Key,
+                    g => string.IsNullOrWhiteSpace(g.First().Name) ? g.Key : g.First().Name,
+                    StringComparer.Ordinal);
+
+            var usageByCodes = rowsByCodes
+                .Where(x => x.Lx == 11
+                            && x.Code.Length == 12
+                            && x.Code.Substring(4, 4) == "0001"
+                            && codeSet.Contains(x.Code))
+                .GroupBy(x => x.Code[..4])
+                .Select(g => new
+                {
+                    unitCode = g.Key,
+                    unitName = cabinetNamesByCode.TryGetValue(g.Key, out var unitName) ? unitName : g.Key,
+                    qty = g.Sum(x => x.Qty),
+                    priceMin = g.Min(x => x.Price),
+                    priceMax = g.Max(x => x.Price),
+                    vendors = g.Select(x => x.Vendor)
+                        .Where(v => !string.IsNullOrEmpty(v))
+                        .Distinct()
+                        .OrderBy(v => v)
+                        .ToList()
+                })
+                .OrderBy(x => x.unitCode)
+                .ToList();
+
+            return Ok(new { success = true, rows = usageByCodes });
+        }
 
         var targetWzdh = (wzdh ?? string.Empty).Trim();
         if (string.IsNullOrEmpty(targetWzdh))

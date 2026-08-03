@@ -1709,6 +1709,58 @@
         return raw.slice(6).split(",").map((s) => s.trim()).filter(Boolean);
     };
 
+    /**
+     * 根节点汇总：点击某一分组行 → 按 matchKey 内 x_bm 查询使用控制柜，左侧树高亮。
+     */
+    const loadRootSummaryComponentUsage = async (rowIndex) => {
+        if (!rootSummaryMode || !projectUsageUrl) {
+            return;
+        }
+        if (rowIndex < 0 || isRootSummaryTotalRow(rowIndex)) {
+            hideUsagePanel();
+            return;
+        }
+        const meta = summaryOriginalRows[rowIndex];
+        if (!meta) {
+            hideUsagePanel();
+            return;
+        }
+
+        const displayInfo = {
+            name: (meta.name || "").toString(),
+            spec: (meta.spec || "").toString(),
+            unit: (meta.unit || "").toString()
+        };
+        const codes = parseCodesFromMatchKey(meta.matchKey);
+        if (codes.length === 0) {
+            renderUsagePanel(displayInfo, [], "无法解析该分组的元件编码");
+            return;
+        }
+
+        try {
+            const connector = projectUsageUrl.includes("?") ? "&" : "?";
+            const query = new URLSearchParams({ codes: codes.join(",") });
+            const response = await fetch(`${projectUsageUrl}${connector}${query.toString()}`, { method: "GET" });
+            const result = await response.json();
+            if (!response.ok || !result.success) {
+                throw new Error(result.message || "读取元件使用控制柜失败");
+            }
+            renderUsagePanel(
+                displayInfo,
+                Array.isArray(result.rows) ? result.rows : [],
+                result.message || ""
+            );
+        } catch (error) {
+            // 接口失败时仍按 matchKey 前缀高亮左侧树，保证「突出显示」可用
+            const unitCodes = [...new Set(
+                codes.filter((c) => c.length >= 4).map((c) => c.slice(0, 4))
+            )];
+            highlightTreeUnits(unitCodes);
+            const message = error instanceof Error ? error.message : "读取元件使用控制柜失败";
+            setMessage(message, true);
+        }
+    };
+
     const fetchWzdhSyncStats = async (wzdh) => {
         if (!wzdhSyncStatsUrl) {
             throw new Error("同步统计接口未配置");
@@ -1918,7 +1970,12 @@
         if (!Number.isFinite(r) || r < 0 || r >= hot.countRows()) {
             return;
         }
-        if (rootSummaryMode || summaryMode) {
+        // 根节点项目元件汇总：点行高亮左侧使用该元件的控制柜
+        if (rootSummaryMode) {
+            loadRootSummaryComponentUsage(r);
+            return;
+        }
+        if (summaryMode) {
             return;
         }
         if (!cabinetViewActive) {
