@@ -133,6 +133,16 @@
         infoBarEl.classList.add(isError ? "oa-fill-message--error" : "oa-fill-message--success");
     };
 
+    /** 单价显示：固定 2 位小数；空串保持空（未填价）。 */
+    const formatPrice2 = (value) => {
+        if (value == null) return "";
+        const raw = String(value).trim();
+        if (raw === "") return "";
+        const num = Number(raw);
+        if (!Number.isFinite(num)) return raw;
+        return num.toFixed(2);
+    };
+
     /** 初始化 cabinetList：从 DOM 中读取已有的控制柜节点 */
     const initCabinetListFromDom = () => {
         cabinetList = [];
@@ -827,6 +837,17 @@
 
     const errorCellRenderer = (instance, td, row, col, prop, value, cellProperties) => {
         Handsontable.renderers.TextRenderer(instance, td, row, col, prop, value, cellProperties);
+
+        // 单价列固定显示 2 位小数（柜体视图 / 根节点汇总）
+        const isPriceCol = (rootSummaryMode && col === ROOT_COL_PRICE && !isRootSummaryTotalRow(row, instance))
+            || (!rootSummaryMode && cabinetViewActive && col === colPrice());
+        if (isPriceCol) {
+            const formatted = formatPrice2(value);
+            if (formatted !== "") {
+                td.textContent = formatted;
+            }
+        }
+
         // Root summary mode: style total row and subtotal column
         if (rootSummaryMode) {
             const totalRowIndex = instance.countRows() - 1;
@@ -993,6 +1014,41 @@
         hot.scrollViewportTo(found, cPrice);
     });
 
+    /**
+     * Ctrl/Cmd + 单击单价单元格：当前单价 × 1.05（保留 2 位小数），再走既有改价同步。
+     * 普通单击不受影响，仍可直接编辑。
+     */
+    const PRICE_MARKUP_FACTOR = 1.05;
+    hot.addHook("beforeOnCellMouseDown", (event, coords) => {
+        if (globalReadOnly || !cabinetViewActive || summaryMode || rootSummaryMode) return;
+        if (!event || (!event.ctrlKey && !event.metaKey)) return;
+        if (!coords || coords.row < 0 || coords.col !== colPrice()) return;
+
+        event.preventDefault();
+        event.stopImmediatePropagation();
+
+        const oldPrice = parseDecimalOrZero(hot.getDataAtCell(coords.row, colPrice()));
+        if (oldPrice <= 0) {
+            setMessage("当前单价为空或为 0，无法 ×1.05。请先填入单价。", true);
+            return false;
+        }
+
+        const newPrice = Math.round(oldPrice * PRICE_MARKUP_FACTOR * 100) / 100;
+        if (newPrice === oldPrice) {
+            setMessage("×1.05 后价格未变化（精度过小）。", false);
+            return false;
+        }
+
+        hot.selectCell(coords.row, colPrice());
+        // 走 afterChange → runCabinetPriceSync，与手工改价一致
+        hot.setDataAtCell(coords.row, colPrice(), formatPrice2(newPrice));
+        setMessage(
+            `已快捷加价：¥${oldPrice.toFixed(2)} × ${PRICE_MARKUP_FACTOR} → ¥${newPrice.toFixed(2)}`,
+            false
+        );
+        return false;
+    });
+
     const enterSummaryMode = () => {
         summaryMode = true;
         summaryDirty = false;
@@ -1079,7 +1135,7 @@
             (x.x_mc ?? "").toString(),
             (x.x_ggxh ?? "").toString(),
             (x.x_dw ?? "").toString(),
-            (x.x_dj ?? "").toString(),
+            (x.x_dj == null || x.x_dj === "" ? "" : formatPrice2(x.x_dj)),
             (x.x_sl ?? "").toString(),
             calcAmountValue(x.x_dj, x.x_fdds, x.x_sl),
             (x.x_fdds ?? "").toString(),
@@ -1420,7 +1476,7 @@
                 mapped.push([
                     group.name,
                     group.spec,
-                    group.price === 0 ? "" : group.price.toFixed(4).replace(/\.?0+$/, ""),
+                    group.price === 0 ? "" : formatPrice2(group.price),
                     group.qty === 0 ? "" : group.qty.toFixed(4).replace(/\.?0+$/, ""),
                     subtotal === 0 ? "" : subtotal.toFixed(2)
                 ]);
@@ -1901,7 +1957,7 @@
             if (rowWzdh !== wzdhKey) {
                 continue;
             }
-            const priceText = newPrice === 0 ? "" : String(newPrice);
+            const priceText = newPrice === 0 ? "" : formatPrice2(newPrice);
             changes.push([r, cPrice, priceText]);
             const rowData = hot.getData()[r];
             if (Array.isArray(rowData)) {
@@ -1921,7 +1977,7 @@
         const cQty = colQty();
         const cFloat = colFloat();
         const cAmt = colAmount();
-        const priceText = oldPrice === 0 ? "" : String(oldPrice);
+        const priceText = oldPrice === 0 ? "" : formatPrice2(oldPrice);
         hot.setDataAtCell(rowIndex, cPrice, priceText, "rollbackPrice");
         const rowData = hot.getData()[rowIndex];
         if (Array.isArray(rowData)) {
@@ -2030,7 +2086,7 @@
             hot.setDataAtCell(
                 rowIndex,
                 ROOT_COL_PRICE,
-                oldPrice === 0 ? "" : String(oldPrice),
+                oldPrice === 0 ? "" : formatPrice2(oldPrice),
                 "rollbackPrice"
             );
             recalcRootSummaryRow(rowIndex);
@@ -2539,7 +2595,7 @@
             // Req 3.5: 保留已有非零价格
             // Req 3.2: 单价为 0/null/空 且匹配到历史价格时填充
             if (currentPrice === 0 && hist.price > 0) {
-                changes.push([r, colPrice, hist.price.toString()]);
+                changes.push([r, colPrice, formatPrice2(hist.price)]);
                 filledRows.push(r);
             }
 

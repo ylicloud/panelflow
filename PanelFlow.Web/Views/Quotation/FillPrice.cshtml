@@ -240,7 +240,7 @@
 else
 {
     <div id="page-info-bar" class="alert alert-info py-2 px-3 small mb-2">
-        提示：柜体视图 — 点击控制柜填写附加费用项，点击「器件」填写元件明细；属性视图 — 按属性跨柜填写；点击根节点可查看项目元件汇总、导出零价询价；汇总中点击元件行可高亮左侧使用该元件的控制柜。
+        提示：柜体视图 — 点击控制柜填写附加费用项，点击「器件」填写元件明细；Ctrl/Cmd+单击单价可 ×1.05 加价；属性视图 — 按属性跨柜填写；点击根节点可查看项目元件汇总、导出零价询价；汇总中点击元件行可高亮左侧使用该元件的控制柜。
     </div>
 }
 
@@ -461,7 +461,7 @@ else
                     @if (Model.CanEdit)
                     {
                         <span class="small text-muted">
-                            <i class="bi bi-info-circle me-1"></i>名称/规格/数量等字段与单价修改后自动写入数据库，无需手动保存（不允许增删行）
+                            <i class="bi bi-info-circle me-1"></i>名称/规格/数量等字段与单价修改后自动写入；Ctrl/Cmd+单击单价可 ×1.05 加价
                         </span>
                     }
                 </div>
