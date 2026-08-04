@@ -187,6 +187,7 @@
 
             <footer class="oa-footer text-muted small text-center py-2">
                 PanelFlow &copy; @DateTime.Now.Year
+                · v@(typeof(PanelFlow.Web.Controllers.HomeController).Assembly.GetName().Version?.ToString(3) ?? "0.0.0")
             </footer>
         </div>
     </div>
