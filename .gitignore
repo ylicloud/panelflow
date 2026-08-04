@@ -42,3 +42,6 @@ databaseStructure.*
 
 # 个人文件
 Personal/
+
+# 自动化构建检查文件
+_buildcheck/
