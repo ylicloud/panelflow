@@ -60,10 +60,8 @@ builder.Services.AddSession(options =>
     options.Cookie.HttpOnly = true;
     options.Cookie.IsEssential = true;
     options.Cookie.Name = ".PanelFlow.Session";
-    // 生产经 frp HTTPS 终止后回源 HTTP，必须 Always；开发环境允许本机 http
-    options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
-        ? CookieSecurePolicy.SameAsRequest
-        : CookieSecurePolicy.Always;
+    // SameAsRequest：内网 http://IP 可登录；经 frp HTTPS 时靠 ForwardedHeaders 识别为 HTTPS，Cookie 仍带 Secure
+    options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
 });
 
 // ===== MVC =====
