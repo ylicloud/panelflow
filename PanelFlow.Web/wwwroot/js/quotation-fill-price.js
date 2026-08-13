@@ -3418,6 +3418,7 @@
 
     const isHousingAttrView = () => currentAttrXlx === 13;
     const isPackagingAttrView = () => currentAttrXlx === 15;
+    const isAccessoryAttrView = () => currentAttrXlx === 12;
 
     // 点击壳体「规格型号」列 → 信息栏显示估算参考价（不写库）
     let housingEstimateTimer = 0;
@@ -3554,7 +3555,7 @@
             contextMenu: false,
             manualRowMove: false,
             manualColumnResize: true,
-            fillHandle: true,
+            fillHandle: !isAccessoryAttrView(),
             copyPaste: true,
             columnSorting: {
                 indicator: true,
@@ -3567,6 +3568,11 @@
                 const housing = isHousingAttrView();
                 const ktlxColIndex = housing ? 1 : -1;
                 const priceColIndex = housing ? 4 : 3;
+
+                // 属性视图「辅料」只读，不允许改内容
+                if (isAccessoryAttrView()) {
+                    return { readOnly: true };
+                }
 
                 // 壳体视图：占位行也可改「壳体类型」（写 Level1.x_ktlx）
                 if (housing && col === ktlxColIndex && rowData && rowData.cabinetCode) {
@@ -3584,7 +3590,7 @@
                 return {};
             },
             afterChange(changes, source) {
-                if (!changes || source === "loadData" || globalReadOnly) return;
+                if (!changes || source === "loadData" || globalReadOnly || isAccessoryAttrView()) return;
                 // 同步 ktlxLabel → x_ktlx（afterChange 的 row 为视觉行号，需转物理行）
                 if (isHousingAttrView()) {
                     changes.forEach(([row, prop, , newVal]) => {
@@ -3635,7 +3641,8 @@
                 });
                 hotAttr.updateSettings({
                     columns: cols,
-                    colHeaders: cols.map(c => c.title)
+                    colHeaders: cols.map(c => c.title),
+                    fillHandle: !isAccessoryAttrView()
                 });
             }
             hotAttr.loadData(currentAttrData);
@@ -3645,6 +3652,12 @@
                 hotAttr.render();
             });
             if (attrNodeLabelEl) attrNodeLabelEl.textContent = attrName || `属性 ${xlx}`;
+            const attrEditHint = document.getElementById("attr-edit-hint");
+            if (attrEditHint) {
+                attrEditHint.innerHTML = isAccessoryAttrView()
+                    ? '<i class="bi bi-lock me-1"></i>辅料为只读，不允许在属性视图中修改'
+                    : '<i class="bi bi-info-circle me-1"></i>价格修改自动写入数据库，无需手动保存';
+            }
             updateAttrTotal();
             // 仅「壳体」(x_lx=13) 显示同步尺寸 / 引用历史壳体价格 与壳体提示
             const showHousingTools = xlx === 13 || attrName === "壳体";
@@ -3672,7 +3685,7 @@
     };
 
     const saveAttrItems = async ({ throwOnError = false } = {}) => {
-        if (!saveLeafItemsUrl || !hotAttr) return true;
+        if (!saveLeafItemsUrl || !hotAttr || isAccessoryAttrView()) return true;
         const attrQuotationNo = hotAttrContainer?.dataset.quotationNo || leafQuotationNo;
         const housing = isHousingAttrView();
         const items = hotAttr.getSourceData()

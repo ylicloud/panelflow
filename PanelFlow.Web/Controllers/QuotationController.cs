@@ -944,6 +944,10 @@ public class QuotationController : Controller
         if (!isAdmin && !string.Equals(owner, loginUserName, StringComparison.OrdinalIgnoreCase))
             return StatusCode(403, new { success = false, message = "无权修改此报价单" });
 
+        // 属性视图「辅料」(x_lx=12) 只读；柜体视图附加费用项不传 AttributeXlx，不受影响
+        if (request.AttributeXlx == 12)
+            return BadRequest(new { success = false, message = "辅料不允许在属性视图中修改" });
+
         await using var tx = await _db.Database.BeginTransactionAsync();
         try
         {
