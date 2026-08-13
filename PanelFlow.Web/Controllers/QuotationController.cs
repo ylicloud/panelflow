@@ -1850,6 +1850,363 @@ ORDER BY b.x_bm",
     }
 
     /// <summary>
+    /// 汇总视图：本单 L3 元件按 (x_mc, x_ggxh, x_fdds, x_bj_dj) 分组；可选按名称筛选。
+    /// 同时返回名称树节点列表，供左侧目录刷新。
+    /// </summary>
+    [HttpGet]
+    public async Task<IActionResult> GetFillSummaryGroups(string id, string? name = null, bool emptyName = false)
+    {
+        var quotationNo = (id ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(quotationNo))
+            return BadRequest(new { success = false, message = "报价单编号不能为空" });
+
+        var nameFilter = (name ?? string.Empty).Trim();
+
+        var quotation = await _db.BjfatQuotations
+            .AsNoTracking()
+            .Where(x => x.fabh == quotationNo)
+            .Select(x => new { x.fabh, x.famc })
+            .FirstOrDefaultAsync();
+        if (quotation == null)
+            return NotFound(new { success = false, message = "报价单不存在" });
+
+        var allRows = await _db.BjbItems
+            .AsNoTracking()
+            .Where(x => x.fabh == quotationNo)
+            .Select(x => new
+            {
+                Code = (x.x_bm ?? string.Empty).Trim(),
+                Name = (x.x_mc ?? string.Empty).Trim(),
+                Spec = (x.x_ggxh ?? string.Empty).Trim(),
+                QuotePrice = x.x_bj_dj ?? 0m,
+                Qty = x.x_sl ?? 0m,
+                FloatRate = x.x_fdds ?? 0m,
+                Lx = x.x_lx
+            })
+            .ToListAsync();
+
+        var cabinetNames = allRows
+            .Where(x => x.Code.Length == 4 && x.Code != "0" && x.Code != "9999")
+            .GroupBy(x => x.Code)
+            .ToDictionary(
+                g => g.Key,
+                g => string.IsNullOrWhiteSpace(g.First().Name) ? g.Key : g.First().Name,
+                StringComparer.Ordinal);
+
+        var components = allRows
+            .Where(x => IsFillSummaryComponent(x.Code, x.Name, x.Lx))
+            .ToList();
+
+        var nameNodes = components
+            .GroupBy(x => x.Name, StringComparer.Ordinal)
+            .Select(g => new
+            {
+                name = g.Key,
+                rowCount = g.Count(),
+                groupCount = g.Select(x => (x.Spec, x.FloatRate, x.QuotePrice)).Distinct().Count()
+            })
+            .OrderBy(x => string.IsNullOrEmpty(x.name) ? "\uFFFF" : x.name, StringComparer.Ordinal)
+            .ToList();
+
+        // emptyName=true：仅 x_mc 为空；有 name：按名称；否则全单
+        var scoped = emptyName
+            ? components.Where(x => string.IsNullOrEmpty(x.Name)).ToList()
+            : !string.IsNullOrEmpty(nameFilter)
+                ? components.Where(x => string.Equals(x.Name, nameFilter, StringComparison.Ordinal)).ToList()
+                : components;
+
+        var groups = scoped
+            .GroupBy(x => new { x.Name, x.Spec, x.FloatRate, x.QuotePrice })
+            .Select(g =>
+            {
+                var qty = g.Sum(x => x.Qty);
+                var unitPrice = g.Key.QuotePrice * (1 + g.Key.FloatRate / 100m);
+                var amount = g.Sum(x => x.QuotePrice * (1 + x.FloatRate / 100m) * x.Qty);
+                var codes = g.Select(x => x.Code).Distinct(StringComparer.Ordinal).OrderBy(c => c).ToList();
+                var cabinets = g
+                    .Select(x => x.Code.Length >= 4 ? x.Code[..4] : string.Empty)
+                    .Where(c => !string.IsNullOrEmpty(c))
+                    .Distinct(StringComparer.Ordinal)
+                    .OrderBy(c => c)
+                    .Select(c => cabinetNames.TryGetValue(c, out var n) ? n : c)
+                    .Distinct(StringComparer.Ordinal)
+                    .ToList();
+                return new
+                {
+                    x_mc = g.Key.Name,
+                    x_ggxh = g.Key.Spec,
+                    unitPrice,
+                    x_sl = qty,
+                    x_fdds = g.Key.FloatRate,
+                    x_bj_dj = g.Key.QuotePrice,
+                    amount,
+                    codes,
+                    cabinets,
+                    rowCount = g.Count()
+                };
+            })
+            .OrderBy(x => x.x_mc, StringComparer.Ordinal)
+            .ThenBy(x => x.x_ggxh, StringComparer.Ordinal)
+            .ThenBy(x => x.x_fdds)
+            .ThenBy(x => x.x_bj_dj)
+            .Select((g, index) => new
+            {
+                seq = index + 1,
+                g.x_mc,
+                g.x_ggxh,
+                g.unitPrice,
+                g.x_sl,
+                g.x_fdds,
+                g.x_bj_dj,
+                g.amount,
+                g.codes,
+                g.cabinets,
+                g.rowCount
+            })
+            .ToList();
+
+        var quotationName = string.IsNullOrWhiteSpace(quotation.famc) ? quotation.fabh : quotation.famc!.Trim();
+        return Ok(new
+        {
+            success = true,
+            quotationName,
+            nameFilter = nameFilter,
+            emptyName,
+            names = nameNodes,
+            rows = groups
+        });
+    }
+
+    /// <summary>
+    /// 汇总视图：预览按分组键将受影响的本单 L3 行与柜列表（写回前确认用）。
+    /// </summary>
+    [HttpGet]
+    public async Task<IActionResult> PreviewFillSummaryGroupPrice(
+        string id,
+        string? name = null,
+        string? spec = null,
+        decimal oldFloatRate = 0m,
+        decimal oldQuotePrice = 0m)
+    {
+        var quotationNo = (id ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(quotationNo))
+            return BadRequest(new { success = false, message = "报价单编号不能为空" });
+
+        var matches = await FindFillSummaryGroupRowsAsync(
+            quotationNo,
+            (name ?? string.Empty).Trim(),
+            (spec ?? string.Empty).Trim(),
+            oldFloatRate,
+            oldQuotePrice);
+
+        var cabinets = matches
+            .Select(x => x.CabName)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(x => x, StringComparer.Ordinal)
+            .ToList();
+
+        return Ok(new
+        {
+            success = true,
+            rowCount = matches.Count,
+            cabinetCount = cabinets.Count,
+            cabinets
+        });
+    }
+
+    /// <summary>
+    /// 汇总视图：将当前分组的点数/报价写回本单全部匹配 L3，并按公式写 x_dj。
+    /// </summary>
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> ApplyFillSummaryGroupPrice(string id, [FromBody] ApplyFillSummaryGroupPriceRequest? request)
+    {
+        var quotationNo = (id ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(quotationNo))
+            return BadRequest(new { success = false, message = "报价单编号不能为空" });
+
+        if (request == null)
+            return BadRequest(new { success = false, message = "请求体不能为空" });
+
+        if (request.NewQuotePrice < 0 || request.NewFloatRate < -100)
+            return BadRequest(new { success = false, message = "报价不能为负，点数不能小于 -100" });
+
+        var name = (request.Name ?? string.Empty).Trim();
+        var spec = (request.Spec ?? string.Empty).Trim();
+        // 允许 name 为空：对应树节点「(空名称)」分组
+
+        var matches = await FindFillSummaryGroupRowsAsync(
+            quotationNo, name, spec, request.OldFloatRate, request.OldQuotePrice);
+        if (matches.Count == 0)
+            return Ok(new { success = true, updatedRows = 0, cabinets = Array.Empty<string>(), message = "未找到匹配的元件行" });
+
+        var unitPrice = request.NewQuotePrice * (1 + request.NewFloatRate / 100m);
+
+        await using var tx = await _db.Database.BeginTransactionAsync();
+        try
+        {
+            var affected = 0;
+            foreach (var row in matches)
+            {
+                affected += await _db.Database.ExecuteSqlInterpolatedAsync($@"
+UPDATE BJB
+SET x_bj_dj = {request.NewQuotePrice},
+    x_bjb_bj = {request.NewQuotePrice},
+    x_bjb_dj = {request.NewQuotePrice},
+    x_fdds = {request.NewFloatRate},
+    x_dj = {unitPrice}
+WHERE fabh = {quotationNo}
+  AND LTRIM(RTRIM(x_bm)) = {row.Code}");
+            }
+
+            await tx.CommitAsync();
+
+            var cabinets = matches
+                .Select(x => x.CabName)
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(x => x, StringComparer.Ordinal)
+                .ToList();
+
+            var label = $"{name} {spec}".Trim();
+            return Ok(new
+            {
+                success = true,
+                updatedRows = affected,
+                cabinetCount = cabinets.Count,
+                cabinets,
+                message = $"已更新「{label}」共 {affected} 条（涉及 {cabinets.Count} 个柜）：{string.Join("、", cabinets)}"
+            });
+        }
+        catch (Exception ex)
+        {
+            await tx.RollbackAsync();
+            _logger.LogError(ex, "汇总视图改价失败。quotationNo={QuotationNo}", quotationNo);
+            return StatusCode(500, new { success = false, message = $"写回失败：{ex.Message}" });
+        }
+    }
+
+    /// <summary>
+    /// 汇总视图：预览精确替换 x_ggxh 的影响范围。
+    /// </summary>
+    [HttpGet]
+    public async Task<IActionResult> PreviewReplaceFillSummarySpec(
+        string id,
+        string? oldSpec = null,
+        string? nameFilter = null,
+        bool emptyName = false)
+    {
+        var quotationNo = (id ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(quotationNo))
+            return BadRequest(new { success = false, message = "报价单编号不能为空" });
+
+        var old = (oldSpec ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(old))
+            return BadRequest(new { success = false, message = "查找型号不能为空" });
+
+        var matches = await FindFillSummarySpecRowsAsync(quotationNo, old, nameFilter, emptyName);
+        var cabinets = matches
+            .Select(x => x.CabName)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(x => x, StringComparer.Ordinal)
+            .ToList();
+
+        string scopeLabel;
+        if (emptyName)
+            scopeLabel = "当前范围：名称「(空名称)」（仅该名称）";
+        else if (string.IsNullOrWhiteSpace(nameFilter))
+            scopeLabel = "当前范围：当前报价单";
+        else
+            scopeLabel = $"当前范围：名称「{nameFilter.Trim()}」（仅该名称）";
+
+        return Ok(new
+        {
+            success = true,
+            scopeLabel,
+            rowCount = matches.Count,
+            cabinetCount = cabinets.Count,
+            cabinets
+        });
+    }
+
+    /// <summary>
+    /// 汇总视图：精确替换 x_ggxh，并重算 x_wzdh；范围随名称筛选（空=全单）。
+    /// </summary>
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> ReplaceFillSummarySpec(string id, [FromBody] ReplaceFillSummarySpecRequest? request)
+    {
+        var quotationNo = (id ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(quotationNo))
+            return BadRequest(new { success = false, message = "报价单编号不能为空" });
+
+        if (request == null)
+            return BadRequest(new { success = false, message = "请求体不能为空" });
+
+        var oldSpec = (request.OldSpec ?? string.Empty).Trim();
+        var newSpec = (request.NewSpec ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(oldSpec))
+            return BadRequest(new { success = false, message = "查找型号不能为空" });
+        if (string.IsNullOrEmpty(newSpec))
+            return BadRequest(new { success = false, message = "替换型号不能为空" });
+        if (string.Equals(oldSpec, newSpec, StringComparison.Ordinal))
+            return BadRequest(new { success = false, message = "新旧型号相同，无需替换" });
+
+        var matches = await FindFillSummarySpecRowsAsync(quotationNo, oldSpec, request.NameFilter, request.EmptyNameOnly);
+        if (matches.Count == 0)
+            return Ok(new { success = true, updatedRows = 0, cabinets = Array.Empty<string>(), message = "未找到精确匹配的型号行" });
+
+        var newWzdh = SpecNormalizer.Normalize(newSpec);
+        var limitedSpec = BjbImportFieldLimits.Limit(newSpec, BjbImportFieldLimits.XGgxh);
+        var limitedWzdh = BjbImportFieldLimits.Limit(newWzdh, BjbImportFieldLimits.XWzdh);
+
+        await using var tx = await _db.Database.BeginTransactionAsync();
+        try
+        {
+            var affected = 0;
+            foreach (var row in matches)
+            {
+                affected += await _db.Database.ExecuteSqlInterpolatedAsync($@"
+UPDATE BJB
+SET x_ggxh = {limitedSpec},
+    x_wzdh = {limitedWzdh}
+WHERE fabh = {quotationNo}
+  AND LTRIM(RTRIM(x_bm)) = {row.Code}");
+            }
+
+            await tx.CommitAsync();
+
+            var cabinets = matches
+                .Select(x => x.CabName)
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(x => x, StringComparer.Ordinal)
+                .ToList();
+
+            string scopeLabel;
+            if (request.EmptyNameOnly)
+                scopeLabel = "名称「(空名称)」";
+            else if (string.IsNullOrWhiteSpace(request.NameFilter))
+                scopeLabel = "当前报价单";
+            else
+                scopeLabel = $"名称「{request.NameFilter.Trim()}」";
+
+            return Ok(new
+            {
+                success = true,
+                updatedRows = affected,
+                cabinetCount = cabinets.Count,
+                cabinets,
+                message = $"已在{scopeLabel}将型号「{oldSpec}」替换为「{limitedSpec}」，共 {affected} 条（{cabinets.Count} 个柜）：{string.Join("、", cabinets)}"
+            });
+        }
+        catch (Exception ex)
+        {
+            await tx.RollbackAsync();
+            _logger.LogError(ex, "汇总视图替换型号失败。quotationNo={QuotationNo}", quotationNo);
+            return StatusCode(500, new { success = false, message = $"替换失败：{ex.Message}" });
+        }
+    }
+
+    /// <summary>
     /// 导出单价为 0 的柜内元件（询价用）：按名称+规格汇总数量，列仅名称/规格/数量。
     /// 口径与项目元件汇总一致（12 位、中间四位 0001、排除柜/台/箱/盒简称行）。
     /// </summary>
@@ -3967,6 +4324,98 @@ WHERE fabh = {fabh}
                         && x.Code.Length == 12
                         && x.Code.Substring(4, 4) == "0001"
                         && codeSet.Contains(x.Code))
+            .Select(x => new WzdhComponentMatch(
+                x.Code,
+                x.Code[..4],
+                cabinetNames.TryGetValue(x.Code[..4], out var cabName) ? cabName : x.Code[..4],
+                x.Name,
+                x.Spec))
+            .OrderBy(x => x.Code, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private static bool IsFillSummaryComponent(string code, string name, int? lx)
+    {
+        // 与 GetProjectComponentSummary 一致：12 位、中间 0001、排除壳体简称；不以 x_lx 再过滤
+        _ = lx;
+        var trimmed = (code ?? string.Empty).Trim();
+        return trimmed.Length == 12
+               && trimmed.Substring(4, 4) == "0001"
+               && !BjbKtlxHelper.IsShortName(name);
+    }
+
+    private async Task<List<WzdhComponentMatch>> FindFillSummaryGroupRowsAsync(
+        string quotationNo,
+        string name,
+        string spec,
+        decimal floatRate,
+        decimal quotePrice)
+    {
+        var rows = await _db.BjbItems
+            .AsNoTracking()
+            .Where(x => x.fabh == quotationNo)
+            .Select(x => new
+            {
+                Code = (x.x_bm ?? string.Empty).Trim(),
+                Name = (x.x_mc ?? string.Empty).Trim(),
+                Spec = (x.x_ggxh ?? string.Empty).Trim(),
+                QuotePrice = x.x_bj_dj ?? 0m,
+                FloatRate = x.x_fdds ?? 0m,
+                Lx = x.x_lx
+            })
+            .ToListAsync();
+
+        var cabinetNames = rows
+            .Where(x => x.Code.Length == 4 && x.Code != "0" && x.Code != "9999")
+            .GroupBy(x => x.Code)
+            .ToDictionary(g => g.Key, g => string.IsNullOrWhiteSpace(g.First().Name) ? g.Key : g.First().Name);
+
+        return rows
+            .Where(x => IsFillSummaryComponent(x.Code, x.Name, x.Lx)
+                        && string.Equals(x.Name, name, StringComparison.Ordinal)
+                        && string.Equals(x.Spec, spec, StringComparison.Ordinal)
+                        && x.FloatRate == floatRate
+                        && x.QuotePrice == quotePrice)
+            .Select(x => new WzdhComponentMatch(
+                x.Code,
+                x.Code[..4],
+                cabinetNames.TryGetValue(x.Code[..4], out var cabName) ? cabName : x.Code[..4],
+                x.Name,
+                x.Spec))
+            .OrderBy(x => x.Code, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private async Task<List<WzdhComponentMatch>> FindFillSummarySpecRowsAsync(
+        string quotationNo,
+        string oldSpec,
+        string? nameFilter,
+        bool emptyNameOnly = false)
+    {
+        var filter = (nameFilter ?? string.Empty).Trim();
+        var rows = await _db.BjbItems
+            .AsNoTracking()
+            .Where(x => x.fabh == quotationNo)
+            .Select(x => new
+            {
+                Code = (x.x_bm ?? string.Empty).Trim(),
+                Name = (x.x_mc ?? string.Empty).Trim(),
+                Spec = (x.x_ggxh ?? string.Empty).Trim(),
+                Lx = x.x_lx
+            })
+            .ToListAsync();
+
+        var cabinetNames = rows
+            .Where(x => x.Code.Length == 4 && x.Code != "0" && x.Code != "9999")
+            .GroupBy(x => x.Code)
+            .ToDictionary(g => g.Key, g => string.IsNullOrWhiteSpace(g.First().Name) ? g.Key : g.First().Name);
+
+        return rows
+            .Where(x => IsFillSummaryComponent(x.Code, x.Name, x.Lx)
+                        && string.Equals(x.Spec, oldSpec, StringComparison.Ordinal)
+                        && (emptyNameOnly
+                            ? string.IsNullOrEmpty(x.Name)
+                            : string.IsNullOrEmpty(filter) || string.Equals(x.Name, filter, StringComparison.Ordinal)))
             .Select(x => new WzdhComponentMatch(
                 x.Code,
                 x.Code[..4],

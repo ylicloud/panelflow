@@ -14,6 +14,11 @@
     var fillProgressUrl = Url.Action("GetProjectFillProgress", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty;
     var wzdhSyncStatsUrl = isReadOnly ? string.Empty : (Url.Action("GetComponentWzdhSyncStats", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
     var applyPriceByWzdhUrl = isReadOnly ? string.Empty : (Url.Action("ApplyComponentPriceByWzdh", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
+    var fillSummaryGroupsUrl = Url.Action("GetFillSummaryGroups", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty;
+    var previewFillSummaryPriceUrl = isReadOnly ? string.Empty : (Url.Action("PreviewFillSummaryGroupPrice", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
+    var applyFillSummaryPriceUrl = isReadOnly ? string.Empty : (Url.Action("ApplyFillSummaryGroupPrice", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
+    var previewReplaceSpecUrl = isReadOnly ? string.Empty : (Url.Action("PreviewReplaceFillSummarySpec", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
+    var replaceFillSummarySpecUrl = isReadOnly ? string.Empty : (Url.Action("ReplaceFillSummarySpec", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
     var additionalItemsUrl = Url.Action("GetCabinetAdditionalItems", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty;
     var attributeItemsUrl = Url.Action("GetAttributeItems", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty;
     var saveLeafItemsUrl = isReadOnly ? string.Empty : (Url.Action("SaveLeafItemFields", "Quotation") ?? string.Empty);
@@ -33,13 +38,23 @@
     .price-table-pane #hot-container.is-hidden-panel { display: none !important; }
     .price-table-pane #fill-price-action-buttons { flex-shrink: 0; }
     .price-table-pane #cabinet-status-bar { flex-shrink: 0; }
-    /* 视图模式：柜体 / 属性 互斥显示 */
+    /* 视图模式：柜体 / 属性 / 汇总 互斥显示 */
     .price-workspace.view-mode-cabinet #attr-tree-pane,
-    .price-workspace.view-mode-cabinet #attr-table-pane { display: none !important; }
+    .price-workspace.view-mode-cabinet #attr-table-pane,
+    .price-workspace.view-mode-cabinet #summary-tree-pane,
+    .price-workspace.view-mode-cabinet #summary-table-pane { display: none !important; }
     .price-workspace.view-mode-attr #price-tree-pane,
-    .price-workspace.view-mode-attr #cabinet-table-pane { display: none !important; }
+    .price-workspace.view-mode-attr #cabinet-table-pane,
+    .price-workspace.view-mode-attr #summary-tree-pane,
+    .price-workspace.view-mode-attr #summary-table-pane { display: none !important; }
     .price-workspace.view-mode-attr #attr-tree-pane { display: block; }
     .price-workspace.view-mode-attr #attr-table-pane { display: flex; }
+    .price-workspace.view-mode-summary #price-tree-pane,
+    .price-workspace.view-mode-summary #cabinet-table-pane,
+    .price-workspace.view-mode-summary #attr-tree-pane,
+    .price-workspace.view-mode-summary #attr-table-pane { display: none !important; }
+    .price-workspace.view-mode-summary #summary-tree-pane { display: block; }
+    .price-workspace.view-mode-summary #summary-table-pane { display: flex; }
     .tree-node-link { border: 0; background: transparent; padding: 2px 4px; color: inherit; text-align: left; width: 100%; cursor: pointer; border-radius: 4px; }
     .tree-node-link:hover { color: #0d6efd; background-color: #f4f8ff; }
     /* "元件使用柜" 高亮（点击元件后短暂显示），淡蓝底 */
@@ -145,6 +160,27 @@
     /* ── 属性视图右侧 ── */
     #hot-attr-container { flex: 1 1 auto; min-height: 200px; width: 100%; }
     .ht-placeholder-row td { background-color: #f8f9fa !important; color: #adb5bd !important; }
+    /* ── 汇总视图 ── */
+    .summary-tree-node-link { border: 0; background: transparent; padding: 3px 6px; color: inherit; text-align: left; width: 100%; cursor: pointer; border-radius: 4px; font-size: .875rem; }
+    .summary-tree-node-link:hover { color: #0d6efd; background-color: #f4f8ff; }
+    .summary-tree-node-link-selected { color: #fff !important; font-weight: 700; background-color: #0d6efd !important; }
+    .summary-tree-node-link-selected:hover { color: #fff !important; background-color: #0b5ed7 !important; }
+    #hot-summary-container { flex: 1 1 auto; min-height: 200px; width: 100%; position: relative; z-index: 0; }
+    /* 查找条：文档流插在状态栏与表格之间，避免与标题/Modal 抢 z-index */
+    .oa-fill-find-panel {
+        position: relative;
+        z-index: 1;
+        width: 100%;
+        max-width: 480px;
+        margin-left: auto;
+        margin-bottom: 8px;
+        box-shadow: 0 2px 10px rgba(0,0,0,.12);
+        background: #fff;
+        border: 1px solid #dee2e6;
+        flex-shrink: 0;
+    }
+    #summary-table-pane > .oa-card { overflow: hidden; }
+    #summary-status-bar { position: relative; z-index: auto; }
 </style>
 
 <div class="oa-card mb-2">
@@ -166,6 +202,9 @@
                 </button>
                 <button id="view-attr-btn" type="button" class="btn btn-outline-primary" title="@(isReadOnly ? "按属性跨柜查看" : "按属性跨柜填写")">
                     <i class="bi bi-table me-1"></i>属性视图
+                </button>
+                <button id="view-summary-btn" type="button" class="btn btn-outline-primary" title="@(isReadOnly ? "跨柜元件汇总查看" : "跨柜元件汇总改价")">
+                    <i class="bi bi-collection me-1"></i>汇总视图
                 </button>
             </div>
             <span class="small text-muted">报价单：<span class="fw-semibold text-dark">@Model.QuotationNo</span></span>
@@ -234,13 +273,13 @@
 @if (isReadOnly)
 {
     <div id="page-info-bar" class="alert alert-secondary py-2 px-3 small mb-2">
-        本页为只读查看：柜体视图 — 点击控制柜查看附加费用项，点击「器件」查看元件明细；属性视图 — 按属性跨柜浏览；点击根节点可查看项目元件汇总并可导出零价询价；汇总中点击元件行可高亮左侧使用该元件的控制柜。
+        本页为只读查看：柜体视图 — 点击控制柜查看附加费用项，点击「器件」查看元件明细；属性视图 — 按属性跨柜浏览；汇总视图 — 按名称跨柜汇总；柜体根节点可查看只读项目元件汇总并可导出零价询价。
     </div>
 }
 else
 {
     <div id="page-info-bar" class="alert alert-info py-2 px-3 small mb-2">
-        提示：柜体视图 — 点击控制柜填写附加费用项，点击「器件」填写元件明细；Ctrl/Cmd+单击单价可 ×1.05 加价；属性视图 — 按属性跨柜填写；点击根节点可查看项目元件汇总、导出零价询价；汇总中点击元件行可高亮左侧使用该元件的控制柜。
+        提示：柜体视图 — 点击控制柜填写附加费用项，点击「器件」填写元件明细；Ctrl/Cmd+单击单价可 ×1.05 加价；属性视图 — 按属性跨柜填写；汇总视图 — 跨柜改价/替换型号；柜体根节点为只读项目汇总，可导出零价询价。
     </div>
 }
 
@@ -524,6 +563,123 @@ else
             }
         </div>
     </div>
+
+    @* ══ 汇总视图：左侧名称树 ══ *@
+    <div id="summary-tree-pane" class="price-tree-pane">
+        <div class="oa-card h-100 me-2 d-flex flex-column">
+            <div class="mb-2 small text-muted">元件名称</div>
+            <ul id="summary-tree-list" class="list-unstyled mb-0 flex-grow-1 overflow-auto">
+                <li class="fw-semibold mb-2">
+                    <button id="summary-tree-root" type="button" class="summary-tree-node-link summary-tree-node-link-selected"
+                            data-summary-name="">
+                        <i class="bi bi-diagram-3 me-1 text-primary"></i>
+                        @(string.IsNullOrWhiteSpace(Model.QuotationName) ? Model.QuotationNo : Model.QuotationName)
+                        <span class="text-muted small ms-1">(全部)</span>
+                    </button>
+                </li>
+                <ul id="summary-tree-names" class="list-unstyled mb-0"></ul>
+            </ul>
+        </div>
+    </div>
+
+    @* ══ 汇总视图：右侧表格 ══ *@
+    <div class="price-table-pane" id="summary-table-pane">
+        <div class="oa-card h-100 ms-2 d-flex flex-column position-relative">
+            <div id="summary-status-bar" class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2 small flex-shrink-0">
+                <div>
+                    <i class="bi bi-collection me-1 text-primary"></i>
+                    <span class="text-muted">当前范围：</span>
+                    <span id="summary-node-label" class="fw-semibold text-dark">当前报价单</span>
+                </div>
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <button id="summary-find-btn" type="button" class="btn btn-sm btn-outline-secondary" title="Ctrl+F">
+                        <i class="bi bi-search me-1"></i>查找
+                    </button>
+                    @if (!isReadOnly)
+                    {
+                        <button id="summary-replace-btn" type="button" class="btn btn-sm btn-outline-secondary" title="Ctrl+H">
+                            <i class="bi bi-pencil-square me-1"></i>替换型号
+                        </button>
+                    }
+                    <button id="summary-export-zero-price-btn" type="button"
+                            class="btn btn-sm btn-outline-success"
+                            title="导出单价为 0 的元件（名称/规格/数量），用于供应商询价"
+                            data-export-url="@exportZeroPriceInquiryUrl"
+                            data-quotation-no="@Model.QuotationNo">
+                        <i class="bi bi-file-earmark-excel me-1"></i>导出零价询价
+                    </button>
+                    <span class="text-muted">合计金额：</span>
+                    <span id="summary-node-total" class="fw-bold text-primary">¥0.00</span>
+                </div>
+            </div>
+
+            <div id="summary-find-panel" class="oa-card oa-fill-find-panel p-2 d-none">
+                <div class="d-flex align-items-center gap-2 mb-1">
+                    <span class="small fw-semibold">查找</span>
+                    <span id="summary-find-count" class="small text-muted ms-auto">0/0</span>
+                    <button type="button" class="btn-close btn-sm" id="summary-find-close" aria-label="关闭"></button>
+                </div>
+                <div class="input-group input-group-sm">
+                    <input id="summary-find-input" type="text" class="form-control" placeholder="名称或型号（包含匹配）" />
+                    <button id="summary-find-prev" type="button" class="btn btn-outline-secondary" title="上一个 Shift+F3">↑</button>
+                    <button id="summary-find-next" type="button" class="btn btn-outline-secondary" title="下一个 F3">↓</button>
+                </div>
+            </div>
+
+            <div id="hot-summary-container"
+                 class="border rounded flex-grow-1"
+                 style="min-height: 200px;"
+                 data-license-key="53ea8-c2678-49b80-cb40f-4dad4"
+                 @if (isReadOnly)
+                 {
+                     @:data-read-only="true"
+                 }
+                 data-groups-url="@fillSummaryGroupsUrl"
+                 data-preview-price-url="@previewFillSummaryPriceUrl"
+                 data-apply-price-url="@applyFillSummaryPriceUrl"
+                 data-preview-replace-url="@previewReplaceSpecUrl"
+                 data-replace-spec-url="@replaceFillSummarySpecUrl"
+                 data-quotation-no="@Model.QuotationNo">
+            </div>
+            @if (!isReadOnly)
+            {
+                <form id="summary-save-form" class="d-none" method="post">
+                    @Html.AntiForgeryToken()
+                </form>
+                <div class="small text-muted mt-2 flex-shrink-0">
+                    <i class="bi bi-info-circle me-1"></i>可改「点数」「报价」；型号请用「替换型号」。写回前将确认影响范围（仅本报价单）。
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@* 替换型号对话框 *@
+<div class="modal fade" id="summary-replace-modal" tabindex="-1" aria-labelledby="summary-replace-modal-label" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header py-2">
+                <h5 class="modal-title fs-6" id="summary-replace-modal-label">替换型号</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <div id="summary-replace-scope" class="alert alert-warning py-2 small mb-3">当前范围：—</div>
+                <div class="mb-2">
+                    <label class="form-label small mb-1" for="summary-replace-old">查找型号（精确匹配型号）</label>
+                    <input id="summary-replace-old" type="text" class="form-control form-control-sm" autocomplete="off" />
+                </div>
+                <div class="mb-2">
+                    <label class="form-label small mb-1" for="summary-replace-new">替换为</label>
+                    <input id="summary-replace-new" type="text" class="form-control form-control-sm" autocomplete="off" />
+                </div>
+                <div id="summary-replace-preview" class="small text-muted">点击「预览」查看将更新的条数与柜。</div>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="summary-replace-preview-btn">预览</button>
+                <button type="button" class="btn btn-sm btn-primary" id="summary-replace-apply-btn" disabled>全部替换</button>
+            </div>
+        </div>
+    </div>
 </div>
 
 <div id="problem-list-drawer" class="problem-list-drawer d-none" aria-hidden="true">
@@ -560,6 +716,7 @@ else
 @section Scripts {
     <script src="~/lib/handsontable/handsontable.full.min.js"></script>
     <script src="~/js/quotation-fill-price.js" asp-append-version="true"></script>
+    <script src="~/js/quotation-fill-price-summary.js" asp-append-version="true"></script>
 }
 
 

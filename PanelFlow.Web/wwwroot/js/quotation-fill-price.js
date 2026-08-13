@@ -911,10 +911,9 @@
 
     const getCellsMeta = (instance, row, col) => {
         if (rootSummaryMode) {
-            const totalRow = isRootSummaryTotalRow(row, instance);
             return {
                 renderer: errorCellRenderer,
-                readOnly: globalReadOnly || totalRow || col !== ROOT_COL_PRICE
+                readOnly: true
             };
         }
         const editable = editableColsForMode();
@@ -1501,18 +1500,15 @@
             ]);
 
             hot.loadData(mapped);
-            // 有编辑权限时允许改单价并保存；只读账号仍保持全表只读
-            projectSummaryReadOnly = globalReadOnly;
+            // 根节点汇总改为只读；可编辑改价请使用「汇总视图」
+            projectSummaryReadOnly = true;
             enterSummaryMode();
             // 状态栏更新：根节点 + 总金额（Req 16.1, 16.3）
             updateCabinetStatusBar(quotationName ? `${quotationName}（项目汇总）` : "项目汇总");
             // B-T5: 进入项目汇总视图后隐藏进度徽章组（Req B-1.6/B-3.6）
             updateProgressVisibility();
-            const editHint = globalReadOnly
-                ? ""
-                : "；可直接修改「单价」列，金额小计与合计将自动重算，修改后请点击「保存数据」。";
             setMessage(
-                `已加载项目元件汇总，共 ${mapped.length - 1} 组（按名称/规格/单价分组），总金额：¥${totalAmount.toFixed(2)}${editHint}`,
+                `已加载项目元件汇总（只读），共 ${mapped.length - 1} 组（按名称/规格/单价分组），总金额：¥${totalAmount.toFixed(2)}。改价请切换到「汇总视图」。`,
                 false
             );
             updateZeroPriceExportVisibility();
@@ -2255,10 +2251,16 @@
         };
         const setCollapsed = (nextCollapsed) => {
             collapsed = nextCollapsed;
-            treePaneEl.classList.toggle("is-collapsed", collapsed);
+            document.querySelectorAll(".price-tree-pane").forEach((el) => {
+                el.classList.toggle("is-collapsed", collapsed);
+            });
             splitterEl.classList.toggle("is-hidden", collapsed);
             refreshToggleText();
             hot.refreshDimensions();
+            if (window.PanelFlowFillSummary && typeof window.PanelFlowFillSummary.activate === "function"
+                && priceWorkspace?.classList.contains("view-mode-summary")) {
+                // 布局变化后由汇总表自行适应高度
+            }
         };
         splitterEl.addEventListener("mousedown", (event) => {
             if (collapsed) {
@@ -2909,12 +2911,27 @@
     const attrNodeTotalEl = document.getElementById("attr-node-total");
     const viewCabinetBtn = document.getElementById("view-cabinet-btn");
     const viewAttrBtn = document.getElementById("view-attr-btn");
+    const viewSummaryBtn = document.getElementById("view-summary-btn");
     const cabinetTablePane = document.getElementById("cabinet-table-pane");
     const attrTablePane = document.getElementById("attr-table-pane");
     const attrTreePane = document.getElementById("attr-tree-pane");
     const cabinetTreePane = document.getElementById("price-tree-pane");
     const priceWorkspace = document.getElementById("price-workspace");
     const hotContainerEl = document.getElementById("hot-container");
+
+    const setViewToggleActive = (mode) => {
+        const map = {
+            cabinet: viewCabinetBtn,
+            attr: viewAttrBtn,
+            summary: viewSummaryBtn
+        };
+        [viewCabinetBtn, viewAttrBtn, viewSummaryBtn].forEach((btn) => {
+            if (!btn) return;
+            btn.className = "btn btn-sm btn-outline-primary";
+        });
+        const active = map[mode];
+        if (active) active.className = "btn btn-sm btn-primary";
+    };
 
     const calcHandsontableHeight = (rowCount, minRows = 4, maxRows = 25) => {
         const header = 28;
@@ -3204,17 +3221,15 @@
 
     // ── 视图切换 ──
     const switchToCabinetView = () => {
-        priceWorkspace?.classList.remove("view-mode-attr");
+        priceWorkspace?.classList.remove("view-mode-attr", "view-mode-summary");
         priceWorkspace?.classList.add("view-mode-cabinet");
-        if (viewCabinetBtn) { viewCabinetBtn.className = "btn btn-sm btn-primary"; }
-        if (viewAttrBtn) { viewAttrBtn.className = "btn btn-sm btn-outline-primary"; }
+        setViewToggleActive("cabinet");
     };
 
     const switchToAttrView = () => {
-        priceWorkspace?.classList.remove("view-mode-cabinet");
+        priceWorkspace?.classList.remove("view-mode-cabinet", "view-mode-summary");
         priceWorkspace?.classList.add("view-mode-attr");
-        if (viewCabinetBtn) { viewCabinetBtn.className = "btn btn-sm btn-outline-primary"; }
-        if (viewAttrBtn) { viewAttrBtn.className = "btn btn-sm btn-primary"; }
+        setViewToggleActive("attr");
 
         requestAnimationFrame(() => {
             if (hotAttr) {
@@ -3229,8 +3244,22 @@
         });
     };
 
+    const switchToSummaryView = () => {
+        priceWorkspace?.classList.remove("view-mode-cabinet", "view-mode-attr");
+        priceWorkspace?.classList.add("view-mode-summary");
+        setViewToggleActive("summary");
+        requestAnimationFrame(() => {
+            if (window.PanelFlowFillSummary && typeof window.PanelFlowFillSummary.activate === "function") {
+                window.PanelFlowFillSummary.activate().catch((err) => {
+                    setMessage(err instanceof Error ? err.message : "加载汇总视图失败", true);
+                });
+            }
+        });
+    };
+
     if (viewCabinetBtn) viewCabinetBtn.addEventListener("click", switchToCabinetView);
     if (viewAttrBtn) viewAttrBtn.addEventListener("click", switchToAttrView);
+    if (viewSummaryBtn) viewSummaryBtn.addEventListener("click", switchToSummaryView);
 
     // ── 属性视图 Handsontable ──
     let hotAttr = null;
