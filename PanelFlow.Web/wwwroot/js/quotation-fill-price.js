@@ -2243,6 +2243,31 @@
         let startX = 0;
         let startWidth = treePaneEl.getBoundingClientRect().width;
         let collapsed = false;
+        const allTreePanes = () => Array.from(document.querySelectorAll(".price-tree-pane"));
+        const getActiveTreePane = () => {
+            if (priceWorkspace?.classList.contains("view-mode-summary")) {
+                return document.getElementById("summary-tree-pane") || treePaneEl;
+            }
+            if (priceWorkspace?.classList.contains("view-mode-attr")) {
+                return document.getElementById("attr-tree-pane") || treePaneEl;
+            }
+            return treePaneEl;
+        };
+        const applyTreeWidth = (widthPx) => {
+            const css = `${widthPx}px`;
+            allTreePanes().forEach((el) => {
+                el.style.width = css;
+            });
+        };
+        const refreshActiveTable = () => {
+            if (priceWorkspace?.classList.contains("view-mode-summary")
+                && window.PanelFlowFillSummary
+                && typeof window.PanelFlowFillSummary.refreshLayout === "function") {
+                window.PanelFlowFillSummary.refreshLayout();
+                return;
+            }
+            hot.refreshDimensions();
+        };
         const refreshToggleText = () => {
             toggleTreeBtn.innerHTML = collapsed
                 ? '<i class="bi bi-layout-sidebar"></i>'
@@ -2251,16 +2276,12 @@
         };
         const setCollapsed = (nextCollapsed) => {
             collapsed = nextCollapsed;
-            document.querySelectorAll(".price-tree-pane").forEach((el) => {
+            allTreePanes().forEach((el) => {
                 el.classList.toggle("is-collapsed", collapsed);
             });
             splitterEl.classList.toggle("is-hidden", collapsed);
             refreshToggleText();
-            hot.refreshDimensions();
-            if (window.PanelFlowFillSummary && typeof window.PanelFlowFillSummary.activate === "function"
-                && priceWorkspace?.classList.contains("view-mode-summary")) {
-                // 布局变化后由汇总表自行适应高度
-            }
+            refreshActiveTable();
         };
         splitterEl.addEventListener("mousedown", (event) => {
             if (collapsed) {
@@ -2268,8 +2289,12 @@
             }
             dragging = true;
             startX = event.clientX;
-            startWidth = treePaneEl.getBoundingClientRect().width;
+            const active = getActiveTreePane();
+            startWidth = active.getBoundingClientRect().width;
+            allTreePanes().forEach((el) => el.classList.add("is-resizing"));
+            splitterEl.classList.add("is-dragging");
             document.body.style.cursor = "col-resize";
+            document.body.style.userSelect = "none";
             event.preventDefault();
         });
         window.addEventListener("mousemove", (event) => {
@@ -2277,24 +2302,27 @@
                 return;
             }
             const delta = event.clientX - startX;
-            const workspace = treePaneEl.parentElement;
+            const workspace = priceWorkspace || treePaneEl.parentElement;
             if (!workspace) {
                 return;
             }
             const workspaceWidth = workspace.getBoundingClientRect().width;
-            const minWidth = 220;
-            const maxWidth = Math.max(minWidth, workspaceWidth * 0.6);
+            const minWidth = 180;
+            const maxWidth = Math.max(minWidth, workspaceWidth * 0.55);
             const nextWidth = Math.min(maxWidth, Math.max(minWidth, startWidth + delta));
-            treePaneEl.style.width = `${nextWidth}px`;
-            hot.refreshDimensions();
+            applyTreeWidth(nextWidth);
+            refreshActiveTable();
         });
         window.addEventListener("mouseup", () => {
             if (!dragging) {
                 return;
             }
             dragging = false;
+            allTreePanes().forEach((el) => el.classList.remove("is-resizing"));
+            splitterEl.classList.remove("is-dragging");
             document.body.style.cursor = "";
-            hot.refreshDimensions();
+            document.body.style.userSelect = "";
+            refreshActiveTable();
         });
         toggleTreeBtn.addEventListener("click", () => setCollapsed(!collapsed));
         refreshToggleText();

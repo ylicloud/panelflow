@@ -15,10 +15,21 @@
     var wzdhSyncStatsUrl = isReadOnly ? string.Empty : (Url.Action("GetComponentWzdhSyncStats", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
     var applyPriceByWzdhUrl = isReadOnly ? string.Empty : (Url.Action("ApplyComponentPriceByWzdh", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
     var fillSummaryGroupsUrl = Url.Action("GetFillSummaryGroups", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty;
+    var recentPriceSourcesUrl = Url.Action("GetRecentPriceSources", "Quotation") ?? string.Empty;
     var previewFillSummaryPriceUrl = isReadOnly ? string.Empty : (Url.Action("PreviewFillSummaryGroupPrice", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
     var applyFillSummaryPriceUrl = isReadOnly ? string.Empty : (Url.Action("ApplyFillSummaryGroupPrice", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
     var previewReplaceSpecUrl = isReadOnly ? string.Empty : (Url.Action("PreviewReplaceFillSummarySpec", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
     var replaceFillSummarySpecUrl = isReadOnly ? string.Empty : (Url.Action("ReplaceFillSummarySpec", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
+    var previewSyncPriceToHistoryUrl = Model.CanManagePriceSource && !isReadOnly
+        ? (Url.Action("PreviewSyncPriceToHistory", "Quotation") ?? string.Empty)
+        : string.Empty;
+    var includePriceSourceUrl = Model.CanManagePriceSource && !isReadOnly
+        ? (Url.Action("IncludePriceSource", "Quotation") ?? string.Empty)
+        : string.Empty;
+    var excludePriceSourceUrl = Model.CanManagePriceSource && !isReadOnly
+        ? (Url.Action("ExcludePriceSource", "Quotation") ?? string.Empty)
+        : string.Empty;
+    var syncPriceToHistoryUrl = includePriceSourceUrl;
     var additionalItemsUrl = Url.Action("GetCabinetAdditionalItems", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty;
     var attributeItemsUrl = Url.Action("GetAttributeItems", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty;
     var saveLeafItemsUrl = isReadOnly ? string.Empty : (Url.Action("SaveLeafItemFields", "Quotation") ?? string.Empty);
@@ -30,8 +41,10 @@
     .price-workspace { display: flex; gap: 0; height: calc(100vh - 250px); min-height: 360px; overflow: hidden; }
     .price-tree-pane { width: 32%; min-width: 220px; max-width: 60%; transition: width .15s ease; overflow-y: auto; flex-shrink: 0; }
     .price-tree-pane.is-collapsed { display: none; }
+    .price-tree-pane.is-resizing { transition: none; }
     .price-splitter { width: 8px; cursor: col-resize; background: linear-gradient(to right, transparent 2px, #dee2e6 2px, #dee2e6 6px, transparent 6px); user-select: none; flex-shrink: 0; }
     .price-splitter.is-hidden { display: none; }
+    .price-splitter:hover, .price-splitter.is-dragging { background: linear-gradient(to right, transparent 2px, #0d6efd 2px, #0d6efd 6px, transparent 6px); }
     .price-table-pane { flex: 1; min-width: 0; overflow: hidden; display: flex; flex-direction: column; }
     .price-table-pane > .oa-card { display: flex; flex-direction: column; min-height: 0; }
     .price-table-pane #hot-container { flex: 1 1 auto; min-height: 0; }
@@ -82,7 +95,11 @@
     .oa-ktlx-fee { background: #e9ecef; color: #495057; font-size: .75rem; font-weight: 600; }
     .tree-node-link-selected .oa-ktlx-badge { box-shadow: 0 0 0 1px rgba(255,255,255,.55); }
     .ht-ref-price-header { background-color: #d1e7dd !important; color: #0a3622 !important; font-weight: 600; }
+    .ht-ref-price-cell { background-color: #f0faf4 !important; cursor: pointer; color: #0a3622; }
+    .ht-ref-price-cell:hover { background-color: #d1e7dd !important; text-decoration: underline; }
     .ht-amount-header { background-color: #d6eaf8 !important; color: #1b4f72 !important; font-weight: 600; }
+    .oa-ph-trend-chart { width: 100%; min-height: 200px; border: 1px solid #dee2e6; border-radius: 0.375rem; background: #fafbfc; overflow: hidden; }
+    .oa-ph-trend-chart svg { display: block; width: 100%; height: 200px; }
     /* 价格异常检测着色 (Req 9.1, 9.2, 9.3) */
     .ht-price-empty { background-color: #f0f0f0 !important; }
     .ht-price-negative { background-color: #f8d7da !important; }
@@ -208,6 +225,13 @@
                 </button>
             </div>
             <span class="small text-muted">报价单：<span class="fw-semibold text-dark">@Model.QuotationNo</span></span>
+            @if (Model.IsInPriceSource)
+            {
+                <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle"
+                      title="该报价单在历史价格有效来源白名单中">
+                    <i class="bi bi-bookmark-check me-1"></i>已纳入历史来源
+                </span>
+            }
             <span id="ktlx-summary-badge" class="badge bg-light text-dark border progress-chip"
                   title="报价单内实体单元柜体类型统计（来自 BJB.x_ktlx）">
                 控制柜 @Model.KtlxCabinetCount
@@ -420,6 +444,24 @@ else
         </div>
     </div>
 
+    @* ══ 汇总视图：左侧名称树（须在分隔线之前，便于拖拽） ══ *@
+    <div id="summary-tree-pane" class="price-tree-pane">
+        <div class="oa-card h-100 me-2 d-flex flex-column">
+            <div class="mb-2 small text-muted">元件名称</div>
+            <ul id="summary-tree-list" class="list-unstyled mb-0 flex-grow-1 overflow-auto">
+                <li class="fw-semibold mb-2">
+                    <button id="summary-tree-root" type="button" class="summary-tree-node-link summary-tree-node-link-selected"
+                            data-summary-name="">
+                        <i class="bi bi-diagram-3 me-1 text-primary"></i>
+                        @(string.IsNullOrWhiteSpace(Model.QuotationName) ? Model.QuotationNo : Model.QuotationName)
+                        <span class="text-muted small ms-1">(全部)</span>
+                    </button>
+                </li>
+                <ul id="summary-tree-names" class="list-unstyled mb-0"></ul>
+            </ul>
+        </div>
+    </div>
+
     <div id="price-splitter" class="price-splitter" aria-label="拖动调整左右宽度"></div>
 
     @* ══ 柜体视图：右侧内容区 ══ *@
@@ -564,24 +606,6 @@ else
         </div>
     </div>
 
-    @* ══ 汇总视图：左侧名称树 ══ *@
-    <div id="summary-tree-pane" class="price-tree-pane">
-        <div class="oa-card h-100 me-2 d-flex flex-column">
-            <div class="mb-2 small text-muted">元件名称</div>
-            <ul id="summary-tree-list" class="list-unstyled mb-0 flex-grow-1 overflow-auto">
-                <li class="fw-semibold mb-2">
-                    <button id="summary-tree-root" type="button" class="summary-tree-node-link summary-tree-node-link-selected"
-                            data-summary-name="">
-                        <i class="bi bi-diagram-3 me-1 text-primary"></i>
-                        @(string.IsNullOrWhiteSpace(Model.QuotationName) ? Model.QuotationNo : Model.QuotationName)
-                        <span class="text-muted small ms-1">(全部)</span>
-                    </button>
-                </li>
-                <ul id="summary-tree-names" class="list-unstyled mb-0"></ul>
-            </ul>
-        </div>
-    </div>
-
     @* ══ 汇总视图：右侧表格 ══ *@
     <div class="price-table-pane" id="summary-table-pane">
         <div class="oa-card h-100 ms-2 d-flex flex-column position-relative">
@@ -600,6 +624,43 @@ else
                         <button id="summary-replace-btn" type="button" class="btn btn-sm btn-outline-secondary" title="Ctrl+H">
                             <i class="bi bi-pencil-square me-1"></i>替换型号
                         </button>
+                    }
+                    @if (Model.IsInPriceSource)
+                    {
+                        <span id="summary-price-source-badge" class="badge bg-success-subtle text-success-emphasis border border-success-subtle"
+                              title="@(Model.PriceSourceType == "Established" ? "已成立自动/纳入" : "人工纳入")">
+                            <i class="bi bi-bookmark-check me-1"></i>已纳入历史来源
+                            @if (!string.IsNullOrEmpty(Model.PriceSourceType))
+                            {
+                                <text>（@(Model.PriceSourceType == "Established" ? "成立" : "人工")）</text>
+                            }
+                        </span>
+                    }
+                    else
+                    {
+                        <span id="summary-price-source-badge" class="badge bg-light text-muted border d-none"></span>
+                    }
+                    @if (!string.IsNullOrEmpty(includePriceSourceUrl))
+                    {
+                        <button id="summary-include-source-btn" type="button"
+                                class="btn btn-sm btn-outline-primary @(Model.IsInPriceSource ? "d-none" : "")"
+                                title="将本报价单纳入历史价格有效来源并立即刷新"
+                                data-preview-url="@previewSyncPriceToHistoryUrl"
+                                data-include-url="@includePriceSourceUrl"
+                                data-quotation-no="@Model.QuotationNo">
+                            <i class="bi bi-bookmark-plus me-1"></i>纳入历史来源
+                        </button>
+                        <button id="summary-exclude-source-btn" type="button"
+                                class="btn btn-sm btn-outline-secondary @(Model.IsInPriceSource ? "" : "d-none")"
+                                title="将本报价单移出历史价格有效来源并立即刷新"
+                                data-exclude-url="@excludePriceSourceUrl"
+                                data-quotation-no="@Model.QuotationNo">
+                            <i class="bi bi-bookmark-dash me-1"></i>移出历史来源
+                        </button>
+                    }
+                    else if (isReadOnly && Model.IsInPriceSource)
+                    {
+                        @* Details：仅标志，无按钮 *@
                     }
                     <button id="summary-export-zero-price-btn" type="button"
                             class="btn btn-sm btn-outline-success"
@@ -635,10 +696,16 @@ else
                      @:data-read-only="true"
                  }
                  data-groups-url="@fillSummaryGroupsUrl"
+                 data-recent-sources-url="@recentPriceSourcesUrl"
                  data-preview-price-url="@previewFillSummaryPriceUrl"
                  data-apply-price-url="@applyFillSummaryPriceUrl"
                  data-preview-replace-url="@previewReplaceSpecUrl"
                  data-replace-spec-url="@replaceFillSummarySpecUrl"
+                 data-preview-sync-history-url="@previewSyncPriceToHistoryUrl"
+                 data-include-source-url="@includePriceSourceUrl"
+                 data-exclude-source-url="@excludePriceSourceUrl"
+                 data-sync-history-url="@includePriceSourceUrl"
+                 data-is-in-price-source="@(Model.IsInPriceSource ? "true" : "false")"
                  data-quotation-no="@Model.QuotationNo">
             </div>
             @if (!isReadOnly)
@@ -647,7 +714,7 @@ else
                     @Html.AntiForgeryToken()
                 </form>
                 <div class="small text-muted mt-2 flex-shrink-0">
-                    <i class="bi bi-info-circle me-1"></i>可改「点数」「报价」；型号请用「替换型号」。写回前将确认影响范围（仅本报价单）。
+                    <i class="bi bi-info-circle me-1"></i>可改「点数」「报价」；型号请用「替换型号」。悬浮/单击「参考价格」可查看历史趋势。写回前将确认影响范围（仅本报价单）。
                 </div>
             }
         </div>
@@ -677,6 +744,86 @@ else
             <div class="modal-footer py-2">
                 <button type="button" class="btn btn-sm btn-outline-secondary" id="summary-replace-preview-btn">预览</button>
                 <button type="button" class="btn btn-sm btn-primary" id="summary-replace-apply-btn" disabled>全部替换</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@* 同步到历史价格：大幅变价确认 *@
+<div class="modal fade" id="summary-sync-history-modal" tabindex="-1" aria-labelledby="summary-sync-history-modal-label" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header py-2">
+                <h5 class="modal-title fs-6" id="summary-sync-history-modal-label">确认纳入历史来源</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <div id="summary-sync-history-summary" class="alert alert-warning py-2 small mb-3"></div>
+                <p class="small text-muted mb-2">以下元件相对历史最新价变动超过 50%。确认后将<strong>全部写入</strong>（不支持逐行跳过）。</p>
+                <div class="table-responsive" style="max-height: 360px;">
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead class="table-light sticky-top">
+                            <tr>
+                                <th>名称</th>
+                                <th>型号</th>
+                                <th class="text-end">历史最新价</th>
+                                <th>来源单号</th>
+                                <th>最新日期</th>
+                                <th class="text-end">本单价</th>
+                                <th class="text-end">变动%</th>
+                            </tr>
+                        </thead>
+                        <tbody id="summary-sync-history-tbody"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-sm btn-primary" id="summary-sync-history-confirm-btn">确认纳入并刷新</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@* 汇总视图：最近价格趋势（只读） *@
+<div class="modal fade" id="summary-ref-price-modal" tabindex="-1" aria-labelledby="summary-ref-price-modal-label" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header py-2">
+                <h5 class="modal-title fs-6" id="summary-ref-price-modal-label">最近价格趋势</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <div class="small text-muted mb-2">只读浏览最近不超过 10 条历史价格来源；维护请到「历史价格」页。</div>
+                <div id="summary-ref-chart-wrap" class="d-none mb-3">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span class="small text-muted">价格趋势（按报价时间，样本数 ≥ 2 时显示）</span>
+                        <span class="small text-muted" id="summary-ref-chart-legend"></span>
+                    </div>
+                    <div id="summary-ref-chart" class="oa-ph-trend-chart" aria-hidden="true"></div>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>方案编号</th>
+                                <th>方案名称</th>
+                                <th>元件名称</th>
+                                <th>规格型号</th>
+                                <th class="text-end">单价</th>
+                                <th class="text-end">数量</th>
+                                <th>报价时间</th>
+                                <th>状态</th>
+                            </tr>
+                        </thead>
+                        <tbody id="summary-ref-price-tbody">
+                            <tr><td colspan="8" class="text-center text-muted py-3">加载中…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">关闭</button>
             </div>
         </div>
     </div>

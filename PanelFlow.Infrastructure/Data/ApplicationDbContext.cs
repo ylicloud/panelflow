@@ -20,6 +20,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<StdPriceHistory> StdPriceHistories { get; set; }
     public DbSet<StdL2PriceHistory> StdL2PriceHistories { get; set; }
     public DbSet<StdPriceExclusion> StdPriceExclusions { get; set; }
+    public DbSet<StdPriceSource> StdPriceSources { get; set; }
     public DbSet<StdElementDict> StdElementDicts { get; set; }
     public DbSet<PurchasePlan> PurchasePlans { get; set; }
     public DbSet<PurchasePlanItem> PurchasePlanItems { get; set; }
@@ -221,6 +222,18 @@ public class ApplicationDbContext : DbContext
             entity.Property(e => e.reason).HasColumnName("reason").HasColumnType("nvarchar(500)");
             entity.Property(e => e.created_by).HasColumnName("created_by").HasColumnType("nvarchar(50)");
             entity.Property(e => e.created_at).HasColumnName("created_at").HasColumnType("datetime");
+        });
+
+        modelBuilder.Entity<StdPriceSource>(entity =>
+        {
+            entity.ToTable("STD_PRICE_SOURCE");
+            entity.HasKey(e => e.fabh);
+            entity.Property(e => e.fabh).HasColumnName("fabh").HasColumnType("varchar(50)").IsRequired();
+            entity.Property(e => e.source_type).HasColumnName("source_type").HasColumnType("varchar(20)").IsRequired();
+            entity.Property(e => e.is_active).HasColumnName("is_active");
+            entity.Property(e => e.added_by).HasColumnName("added_by").HasColumnType("nvarchar(50)");
+            entity.Property(e => e.added_at).HasColumnName("added_at").HasColumnType("datetime");
+            entity.Property(e => e.updated_at).HasColumnName("updated_at").HasColumnType("datetime");
         });
 
         modelBuilder.Entity<StdElementDict>(entity =>

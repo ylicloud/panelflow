@@ -72,6 +72,14 @@ public class PriceHistoryController : Controller
         return Json(new { success = true, items });
     }
 
+    /// <summary>有效来源白名单列表（只读浏览；纳入/移出请在 FillPrice 汇总视图由报价员本人操作）。</summary>
+    [HttpGet]
+    public async Task<IActionResult> ActiveSources(string? keyword)
+    {
+        var items = await _service.ListActiveSourcesAsync(keyword);
+        return Json(new { success = true, items });
+    }
+
     [HttpPost]
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Refresh()

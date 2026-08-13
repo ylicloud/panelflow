@@ -6,6 +6,7 @@
 
     const licenseKey = container.dataset.licenseKey || "";
     const groupsUrl = (container.dataset.groupsUrl || "").trim();
+    const recentSourcesUrl = (container.dataset.recentSourcesUrl || "").trim();
     const previewPriceUrl = (container.dataset.previewPriceUrl || "").trim();
     const applyPriceUrl = (container.dataset.applyPriceUrl || "").trim();
     const previewReplaceUrl = (container.dataset.previewReplaceUrl || "").trim();
@@ -21,9 +22,10 @@
         QTY: 4,
         FDDS: 5,
         BJ: 6,
-        AMOUNT: 7
+        REF: 7,
+        AMOUNT: 8
     };
-    const HEADERS = ["序号", "名称", "型号", "单价", "数量", "点数", "报价", "金额"];
+    const HEADERS = ["序号", "名称", "型号", "单价", "数量", "点数", "报价", "参考价格", "金额"];
 
     const infoBarEl = document.getElementById("page-info-bar");
     const treeNamesEl = document.getElementById("summary-tree-names");
@@ -39,8 +41,22 @@
     const findNextBtn = document.getElementById("summary-find-next");
     const findCloseBtn = document.getElementById("summary-find-close");
     const exportZeroBtn = document.getElementById("summary-export-zero-price-btn");
+    const includeSourceBtn = document.getElementById("summary-include-source-btn");
+    const excludeSourceBtn = document.getElementById("summary-exclude-source-btn");
+    const syncHistoryBtn = includeSourceBtn; // 兼容旧变量名
+    const syncHistoryModalEl = document.getElementById("summary-sync-history-modal");
+    const syncHistorySummaryEl = document.getElementById("summary-sync-history-summary");
+    const syncHistoryTbody = document.getElementById("summary-sync-history-tbody");
+    const syncHistoryConfirmBtn = document.getElementById("summary-sync-history-confirm-btn");
+    const summaryPriceSourceBadge = document.getElementById("summary-price-source-badge");
     const viewSummaryBtn = document.getElementById("view-summary-btn");
     const priceWorkspace = document.getElementById("price-workspace");
+
+    let isInPriceSource = (container.dataset.isInPriceSource || "").toLowerCase() === "true";
+    const includeSourceUrl = (container.dataset.includeSourceUrl || "").trim();
+    const excludeSourceUrl = (container.dataset.excludeSourceUrl || "").trim();
+    const previewSyncHistoryUrl = (container.dataset.previewSyncHistoryUrl || "").trim();
+    const syncHistoryUrl = includeSourceUrl;
 
     let hot = null;
     let groupMeta = [];
@@ -161,16 +177,28 @@
             const unitPrice = Number(r.unitPrice ?? 0);
             const fdds = Number(r.x_fdds ?? 0);
             const bj = Number(r.x_bj_dj ?? 0);
+            const lastPrice = r.lastPrice ?? r.LastPrice ?? null;
+            const hasRef = lastPrice !== null && lastPrice !== undefined && Number.isFinite(Number(lastPrice));
             totalQty += qty;
             totalAmount += amount;
             groupMeta.push({
                 name: (r.x_mc ?? "").toString(),
                 spec: (r.x_ggxh ?? "").toString(),
+                wzdh: (r.x_wzdh ?? "").toString(),
                 fdds,
                 bj,
                 codes: Array.isArray(r.codes) ? r.codes : [],
                 cabinets: Array.isArray(r.cabinets) ? r.cabinets : [],
-                rowCount: Number(r.rowCount ?? 0)
+                rowCount: Number(r.rowCount ?? 0),
+                ref: hasRef
+                    ? {
+                        lastPrice: Number(lastPrice),
+                        avgPrice: r.avgPrice ?? r.AvgPrice ?? null,
+                        minPrice: r.minPrice ?? r.MinPrice ?? null,
+                        maxPrice: r.maxPrice ?? r.MaxPrice ?? null,
+                        avgCount: r.avgCount ?? r.AvgCount ?? 0
+                    }
+                    : null
             });
             return [
                 String(idx + 1),
@@ -180,10 +208,11 @@
                 fmt2(qty),
                 fmt2(fdds),
                 fmt2(bj),
+                hasRef ? fmt2(lastPrice) : "",
                 fmt2(amount)
             ];
         });
-        mapped.push(["", "合计", "", "", fmt2(totalQty), "", "", fmt2(totalAmount)]);
+        mapped.push(["", "合计", "", "", fmt2(totalQty), "", "", "", fmt2(totalAmount)]);
         updateStatusTotal(totalAmount);
         return mapped;
     };
@@ -241,7 +270,7 @@
         hot.updateSettings({ height: calcAmountHeight() });
         clearFindHits();
         setMessage(
-            `汇总视图已加载，共 ${(result.rows || []).length} 组。${globalReadOnly ? "" : "可修改点数/报价；型号请用「替换型号」。"}`,
+            `汇总视图已加载，共 ${(result.rows || []).length} 组。${globalReadOnly ? "" : "可修改点数/报价；"}悬浮/单击「参考价格」可查看历史。`,
             false
         );
     };
@@ -555,11 +584,235 @@
         }
     };
 
+    const getOrCreateRefTooltip = () => {
+        let el = document.getElementById("summary-ref-price-tooltip");
+        if (!el) {
+            el = document.createElement("div");
+            el.id = "summary-ref-price-tooltip";
+            el.style.cssText = [
+                "position:fixed",
+                "z-index:9999",
+                "background:#fff",
+                "border:1px solid #ccc",
+                "border-radius:4px",
+                "box-shadow:0 2px 8px rgba(0,0,0,0.15)",
+                "padding:8px 12px",
+                "font-size:13px",
+                "line-height:1.6",
+                "pointer-events:none",
+                "display:none",
+                "white-space:pre-line",
+                "max-width:220px"
+            ].join(";");
+            document.body.appendChild(el);
+        }
+        return el;
+    };
+
+    const hideRefTooltip = () => {
+        const el = document.getElementById("summary-ref-price-tooltip");
+        if (el) el.style.display = "none";
+    };
+
+    const showRefTooltip = (row, col, td) => {
+        const tooltipEl = getOrCreateRefTooltip();
+        if (col !== COL.REF || isTotalRow(row) || row >= groupMeta.length) {
+            tooltipEl.style.display = "none";
+            return;
+        }
+        const ref = groupMeta[row]?.ref;
+        if (!ref) {
+            tooltipEl.style.display = "none";
+            return;
+        }
+        const formatPrice = (val) => {
+            if (val === null || val === undefined || !Number.isFinite(Number(val))) return "—";
+            return "¥" + Number(val).toFixed(2);
+        };
+        tooltipEl.textContent = [
+            `均价: ${formatPrice(ref.avgPrice)}`,
+            `最低价: ${formatPrice(ref.minPrice)}`,
+            `最高价: ${formatPrice(ref.maxPrice)}`,
+            `样本数: ${ref.avgCount ?? 0}`
+        ].join("\n");
+        tooltipEl.style.display = "block";
+        if (td) {
+            const rect = td.getBoundingClientRect();
+            tooltipEl.style.left = `${rect.left + 4}px`;
+            tooltipEl.style.top = `${rect.bottom + 4}px`;
+        }
+    };
+
+    const fmtDateTime = (raw) => {
+        if (!raw) return "—";
+        const d = new Date(raw);
+        if (Number.isNaN(d.getTime())) return "—";
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, "0");
+        const day = String(d.getDate()).padStart(2, "0");
+        const hh = String(d.getHours()).padStart(2, "0");
+        const mm = String(d.getMinutes()).padStart(2, "0");
+        return `${y}-${m}-${day} ${hh}:${mm}`;
+    };
+
+    const fmtShortDate = (d) => {
+        const m = String(d.getMonth() + 1).padStart(2, "0");
+        const day = String(d.getDate()).padStart(2, "0");
+        return `${m}-${day}`;
+    };
+
+    const refModalEl = document.getElementById("summary-ref-price-modal");
+    const refModalTitle = document.getElementById("summary-ref-price-modal-label");
+    const refTbody = document.getElementById("summary-ref-price-tbody");
+    const refChartWrap = document.getElementById("summary-ref-chart-wrap");
+    const refChart = document.getElementById("summary-ref-chart");
+    const refChartLegend = document.getElementById("summary-ref-chart-legend");
+    const refModal = refModalEl && typeof bootstrap !== "undefined"
+        ? bootstrap.Modal.getOrCreateInstance(refModalEl)
+        : null;
+
+    const renderRefTrendChart = (sourceRows) => {
+        if (!refChartWrap || !refChart) return;
+        const points = (sourceRows || [])
+            .filter((r) => r.x_bjb_datetime && r.x_bj_dj != null && Number(r.x_bj_dj) > 0)
+            .map((r) => ({
+                date: new Date(r.x_bjb_datetime),
+                price: Number(r.x_bj_dj),
+                fabh: r.fabh || ""
+            }))
+            .filter((p) => !Number.isNaN(p.date.getTime()))
+            .sort((a, b) => a.date - b.date);
+
+        if (points.length < 2) {
+            refChartWrap.classList.add("d-none");
+            refChart.innerHTML = "";
+            if (refChartLegend) refChartLegend.textContent = "";
+            return;
+        }
+
+        refChartWrap.classList.remove("d-none");
+        const w = 800;
+        const h = 200;
+        const padL = 52;
+        const padR = 16;
+        const padT = 16;
+        const padB = 36;
+        const chartW = w - padL - padR;
+        const chartH = h - padT - padB;
+        const prices = points.map((p) => p.price);
+        const minP = Math.min(...prices);
+        const maxP = Math.max(...prices);
+        const margin = (maxP - minP) * 0.1 || maxP * 0.1 || 1;
+        const yMin = Math.max(0, minP - margin);
+        const yMax = maxP + margin;
+        const yRange = yMax - yMin || 1;
+        const minT = points[0].date.getTime();
+        const maxT = points[points.length - 1].date.getTime();
+        const tRange = maxT - minT || 1;
+        const toX = (t) => padL + ((t - minT) / tRange) * chartW;
+        const toY = (price) => padT + chartH - ((price - yMin) / yRange) * chartH;
+        const polyline = points.map((p) => `${toX(p.date.getTime()).toFixed(1)},${toY(p.price).toFixed(1)}`).join(" ");
+        const circles = points.map((p) => {
+            const cx = toX(p.date.getTime()).toFixed(1);
+            const cy = toY(p.price).toFixed(1);
+            const title = `${fmtShortDate(p.date)} ¥${p.price.toFixed(2)} ${escapeHtml(p.fabh)}`;
+            return `<circle cx="${cx}" cy="${cy}" r="4" fill="#0d6efd" stroke="#fff" stroke-width="1"><title>${title}</title></circle>`;
+        }).join("");
+        const avg = prices.reduce((s, v) => s + v, 0) / prices.length;
+        const avgY = toY(avg).toFixed(1);
+        const yTicks = [yMin, (yMin + yMax) / 2, yMax];
+        const yLabels = yTicks.map((v) => {
+            const y = toY(v).toFixed(1);
+            return `<text x="${padL - 6}" y="${y}" text-anchor="end" dominant-baseline="middle" font-size="10" fill="#6c757d">¥${v.toFixed(0)}</text>`;
+        }).join("");
+        const xLabelIndices = [0, Math.floor((points.length - 1) / 2), points.length - 1];
+        const xLabels = [...new Set(xLabelIndices)].map((i) => {
+            const p = points[i];
+            const x = toX(p.date.getTime()).toFixed(1);
+            return `<text x="${x}" y="${h - 8}" text-anchor="middle" font-size="10" fill="#6c757d">${fmtShortDate(p.date)}</text>`;
+        }).join("");
+        refChart.innerHTML = `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="价格趋势折线图">
+            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="#dee2e6"/>
+            <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="#dee2e6"/>
+            <line x1="${padL}" y1="${avgY}" x2="${padL + chartW}" y2="${avgY}" stroke="#fd7e14" stroke-dasharray="4 3" opacity="0.8"/>
+            <text x="${padL + 4}" y="${Number(avgY) - 4}" font-size="9" fill="#fd7e14">均价</text>
+            ${yLabels}
+            ${xLabels}
+            <polyline points="${polyline}" fill="none" stroke="#0d6efd" stroke-width="2" stroke-linejoin="round"/>
+            ${circles}
+        </svg>`;
+        if (refChartLegend) {
+            refChartLegend.textContent = `样本 ${points.length} 条 · 均价 ¥${avg.toFixed(2)}`;
+        }
+    };
+
+    const openRecentSourcesModal = async (meta) => {
+        if (!recentSourcesUrl || !meta?.wzdh) {
+            setMessage("该行无型号指纹，无法查询历史价格。", true);
+            return;
+        }
+        if (refModalTitle) {
+            refModalTitle.textContent = `最近价格趋势 — ${meta.spec || meta.wzdh}`;
+        }
+        if (refTbody) {
+            refTbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-3">加载中…</td></tr>';
+        }
+        refChartWrap?.classList.add("d-none");
+        if (refChart) refChart.innerHTML = "";
+        refModal?.show();
+
+        try {
+            const url = appendQuery(recentSourcesUrl, { xWzdh: meta.wzdh, take: 10 });
+            const response = await fetch(url, { method: "GET" });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data.success) {
+                throw new Error(data.message || "加载历史价格失败");
+            }
+            const items = data.items || [];
+            if (!refTbody) return;
+            if (!items.length) {
+                refTbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-3">暂无历史价格记录</td></tr>';
+                renderRefTrendChart([]);
+                return;
+            }
+            refTbody.innerHTML = items.map((row) => {
+                const status = row.isExcluded
+                    ? '<span class="badge text-bg-secondary">已剔除</span>'
+                    : (row.isInquiryPublish
+                        ? '<span class="badge text-bg-info">人工纳入</span>'
+                        : (row.isSuspect
+                            ? `<span class="badge text-bg-warning" title="${escapeHtml(row.suspectReason || "")}">疑似异常</span>`
+                            : '<span class="text-muted">正常</span>'));
+                return `<tr>
+                    <td>${escapeHtml(row.fabh || "—")}</td>
+                    <td class="small">${escapeHtml(row.famc || "—")}</td>
+                    <td>${escapeHtml(row.x_mc || "—")}</td>
+                    <td class="small">${escapeHtml(row.x_ggxh || "—")}</td>
+                    <td class="text-end">${fmt2(row.x_bj_dj)}</td>
+                    <td class="text-end">${row.x_sl ?? "—"}</td>
+                    <td class="small">${fmtDateTime(row.x_bjb_datetime)}</td>
+                    <td>${status}</td>
+                </tr>`;
+            }).join("");
+            renderRefTrendChart(items);
+        } catch (err) {
+            if (refTbody) {
+                refTbody.innerHTML = `<tr><td colspan="8" class="text-center text-danger py-3">${escapeHtml(err.message || "加载失败")}</td></tr>`;
+            }
+            setMessage(err.message || "加载历史价格失败", true);
+        }
+    };
+
     hot = new Handsontable(container, {
         data: [],
         licenseKey: licenseKey || "non-commercial-and-evaluation",
         colHeaders: HEADERS,
-        columns: HEADERS.map(() => ({ type: "text" })),
+        columns: HEADERS.map((_, i) => ({
+            type: "text",
+            className: i === COL.REF || i === COL.AMOUNT || i === COL.UNIT_PRICE || i === COL.QTY || i === COL.FDDS || i === COL.BJ
+                ? "htRight"
+                : ""
+        })),
         rowHeaders: false,
         stretchH: "all",
         height: calcAmountHeight(),
@@ -567,10 +820,33 @@
         cells(row, col) {
             const total = isTotalRow(row);
             const editable = !globalReadOnly && !total && (col === COL.FDDS || col === COL.BJ);
+            const classes = [];
+            if (total) classes.push("htCenter", "fw-semibold");
+            if (!total && col === COL.REF && row < groupMeta.length && groupMeta[row]?.ref) {
+                classes.push("ht-ref-price-cell");
+            }
             return {
                 readOnly: !editable,
-                className: total ? "htCenter fw-semibold" : ""
+                className: classes.join(" ")
             };
+        },
+        afterGetColHeader(col, TH) {
+            TH.classList.remove("ht-ref-price-header", "ht-amount-header");
+            if (col === COL.REF) TH.classList.add("ht-ref-price-header");
+            if (col === COL.AMOUNT) TH.classList.add("ht-amount-header");
+        },
+        afterOnCellMouseDown(event, coords) {
+            if (coords.row < 0 || coords.col !== COL.REF || isTotalRow(coords.row)) return;
+            const meta = groupMeta[coords.row];
+            if (!meta) return;
+            hideRefTooltip();
+            openRecentSourcesModal(meta).catch((e) => setMessage(e.message || "打开失败", true));
+        },
+        afterOnCellMouseOver(event, coords, TD) {
+            showRefTooltip(coords.row, coords.col, TD);
+        },
+        afterOnCellMouseOut() {
+            hideRefTooltip();
         },
         afterChange(changes, source) {
             if (!changes || source === "loadData" || source === "recalc" || source === "rollback" || syncInFlight) {
@@ -648,6 +924,218 @@
         exportZeroPrice().catch((e) => setMessage(e.message || "导出失败", true));
     });
 
+    const fmtDateShort = (raw) => {
+        if (!raw) return "—";
+        const d = new Date(raw);
+        if (Number.isNaN(d.getTime())) return "—";
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, "0");
+        const day = String(d.getDate()).padStart(2, "0");
+        return `${y}-${m}-${day}`;
+    };
+
+    const escapeHtml = (s) =>
+        String(s ?? "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+
+    const buildSyncSummaryText = (preview) => {
+        const parts = [
+            `范围：全单纳入历史来源`,
+            `约 ${preview.publishCandidateCount ?? ((preview.insertCount ?? 0) + (preview.updateCount ?? 0))} 个型号将参与聚合`,
+            `相对历史：新增 ${preview.insertCount ?? 0} / 覆盖 ${preview.updateCount ?? 0}`,
+            `跳过 0 价明细 ${preview.zeroPriceSkipped ?? 0} 行`
+        ];
+        if ((preview.noSpecSkipped ?? 0) > 0) {
+            parts.push(`无规格 ${preview.noSpecSkipped}`);
+        }
+        if ((preview.conflictFingerprintCount ?? 0) > 0) {
+            parts.push(`同指纹多价冲突 ${preview.conflictFingerprintCount}`);
+        }
+        return parts.join("；") + "。测试/临时报价单请勿纳入。";
+    };
+
+    const setPriceSourceUi = (included) => {
+        isInPriceSource = !!included;
+        includeSourceBtn?.classList.toggle("d-none", isInPriceSource);
+        excludeSourceBtn?.classList.toggle("d-none", !isInPriceSource);
+        if (summaryPriceSourceBadge) {
+            if (isInPriceSource) {
+                summaryPriceSourceBadge.classList.remove("d-none", "bg-light", "text-muted");
+                summaryPriceSourceBadge.classList.add("bg-success-subtle", "text-success-emphasis", "border-success-subtle");
+                summaryPriceSourceBadge.innerHTML = '<i class="bi bi-bookmark-check me-1"></i>已纳入历史来源';
+            } else {
+                summaryPriceSourceBadge.classList.add("d-none");
+            }
+        }
+    };
+
+    const renderLargeChanges = (items) => {
+        if (!syncHistoryTbody) return;
+        const rows = items || [];
+        if (!rows.length) {
+            syncHistoryTbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-3">无超 50% 变价项</td></tr>';
+            return;
+        }
+        syncHistoryTbody.innerHTML = rows.map((r) => {
+            const pct = Number(r.changePercent);
+            const pctText = Number.isFinite(pct) ? `${pct > 0 ? "+" : ""}${pct.toFixed(1)}%` : "—";
+            return `<tr>
+                <td>${escapeHtml(r.x_mc || "—")}</td>
+                <td class="small">${escapeHtml(r.x_ggxh || "—")}</td>
+                <td class="text-end">${fmt2(r.historyLastPrice)}</td>
+                <td class="small">${escapeHtml(r.historyLastFabh || "—")}</td>
+                <td class="small">${fmtDateShort(r.historyLastDate)}</td>
+                <td class="text-end">${fmt2(r.currentPrice)}</td>
+                <td class="text-end fw-semibold">${pctText}</td>
+            </tr>`;
+        }).join("");
+    };
+
+    const postSourceJson = async (url, confirmLargeChanges) => {
+        const token = getAntiForgeryToken();
+        const response = await fetch(url, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                ...(token ? { RequestVerificationToken: token } : {})
+            },
+            body: JSON.stringify({
+                fabh: quotationNo,
+                confirmLargeChanges: !!confirmLargeChanges
+            })
+        });
+        const text = await response.text();
+        let data;
+        try {
+            data = JSON.parse(text);
+        } catch {
+            throw new Error(response.ok ? "服务器返回格式异常" : (text.slice(0, 120) || `HTTP ${response.status}`));
+        }
+        return { response, data };
+    };
+
+    const executeIncludeSource = async (confirmLargeChanges) => {
+        const url = (includeSourceBtn?.dataset.includeUrl || includeSourceUrl || "").trim();
+        if (!url || !quotationNo) {
+            setMessage("纳入接口未配置。", true);
+            return;
+        }
+        if (includeSourceBtn) includeSourceBtn.disabled = true;
+        if (syncHistoryConfirmBtn) syncHistoryConfirmBtn.disabled = true;
+        setMessage("正在纳入历史来源并刷新…", false);
+        try {
+            const { data } = await postSourceJson(url, confirmLargeChanges);
+            if (!data.success) {
+                if (data.requiresLargeChangeConfirm && data.preview) {
+                    const preview = data.preview;
+                    if (syncHistorySummaryEl) {
+                        syncHistorySummaryEl.textContent = buildSyncSummaryText(preview);
+                    }
+                    renderLargeChanges(preview.largeChanges || []);
+                    if (syncHistoryModalEl && typeof bootstrap !== "undefined" && bootstrap.Modal) {
+                        bootstrap.Modal.getOrCreateInstance(syncHistoryModalEl).show();
+                    }
+                    setMessage(data.message || "请确认大幅变价后再纳入。", true);
+                    return;
+                }
+                throw new Error(data.message || "纳入失败");
+            }
+            if (syncHistoryModalEl && typeof bootstrap !== "undefined" && bootstrap.Modal) {
+                bootstrap.Modal.getInstance(syncHistoryModalEl)?.hide();
+            }
+            setPriceSourceUi(true);
+            setMessage(data.message || "已纳入历史来源。", false);
+        } finally {
+            if (includeSourceBtn) includeSourceBtn.disabled = false;
+            if (syncHistoryConfirmBtn) syncHistoryConfirmBtn.disabled = false;
+        }
+    };
+
+    const startIncludeSource = async () => {
+        const previewUrl = (includeSourceBtn?.dataset.previewUrl || previewSyncHistoryUrl || "").trim();
+        if (!previewUrl || !quotationNo) {
+            setMessage("纳入预览接口未配置。", true);
+            return;
+        }
+
+        if (!confirm(
+            "将把本报价单纳入历史价格有效来源，并立即重新生成历史价格。\n"
+            + "测试/临时报价单请勿使用。\n\n是否继续预检？"
+        )) {
+            setMessage("已取消纳入。", false);
+            return;
+        }
+
+        if (includeSourceBtn) includeSourceBtn.disabled = true;
+        setMessage("正在预检相对历史价的变动…", false);
+        try {
+            const { data } = await postSourceJson(previewUrl, false);
+            if (!data.success || !data.preview) {
+                throw new Error(data.message || "预检失败");
+            }
+            const preview = data.preview;
+            if (preview.requiresLargeChangeConfirm && (preview.largeChanges || []).length > 0) {
+                if (syncHistorySummaryEl) {
+                    syncHistorySummaryEl.textContent = buildSyncSummaryText(preview);
+                }
+                renderLargeChanges(preview.largeChanges);
+                if (syncHistoryModalEl && typeof bootstrap !== "undefined" && bootstrap.Modal) {
+                    bootstrap.Modal.getOrCreateInstance(syncHistoryModalEl).show();
+                } else if (confirm(`有 ${(preview.largeChanges || []).length} 个元件相对历史最新价变动超过 50%。\n确认纳入？`)) {
+                    await executeIncludeSource(true);
+                } else {
+                    setMessage("已取消纳入。", false);
+                }
+                return;
+            }
+
+            if (!confirm(buildSyncSummaryText(preview) + "\n\n确认纳入并刷新？")) {
+                setMessage("已取消纳入。", false);
+                return;
+            }
+            await executeIncludeSource(false);
+        } finally {
+            if (includeSourceBtn) includeSourceBtn.disabled = false;
+        }
+    };
+
+    const startExcludeSource = async () => {
+        const url = (excludeSourceBtn?.dataset.excludeUrl || excludeSourceUrl || "").trim();
+        if (!url || !quotationNo) {
+            setMessage("移出接口未配置。", true);
+            return;
+        }
+        if (!confirm("将本报价单移出历史价格有效来源，并立即重新生成历史价格。\n是否继续？")) {
+            setMessage("已取消移出。", false);
+            return;
+        }
+        if (excludeSourceBtn) excludeSourceBtn.disabled = true;
+        setMessage("正在移出历史来源并刷新…", false);
+        try {
+            const { data } = await postSourceJson(url, false);
+            if (!data.success) {
+                throw new Error(data.message || "移出失败");
+            }
+            setPriceSourceUi(false);
+            setMessage(data.message || "已移出历史来源。", false);
+        } finally {
+            if (excludeSourceBtn) excludeSourceBtn.disabled = false;
+        }
+    };
+
+    includeSourceBtn?.addEventListener("click", () => {
+        startIncludeSource().catch((e) => setMessage(e.message || "纳入失败", true));
+    });
+    excludeSourceBtn?.addEventListener("click", () => {
+        startExcludeSource().catch((e) => setMessage(e.message || "移出失败", true));
+    });
+    syncHistoryConfirmBtn?.addEventListener("click", () => {
+        executeIncludeSource(true).catch((e) => setMessage(e.message || "纳入失败", true));
+    });
+
     window.PanelFlowFillSummary = {
         activate: async () => {
             await loadGroups(currentNameFilter, currentEmptyNameOnly);
@@ -655,6 +1143,11 @@
                 hot?.updateSettings({ height: calcAmountHeight() });
                 hot?.render();
             });
+        },
+        refreshLayout: () => {
+            if (!hot) return;
+            hot.updateSettings({ height: calcAmountHeight() });
+            hot.render();
         },
         isActive: () => priceWorkspace?.classList.contains("view-mode-summary") === true
     };

@@ -9,16 +9,21 @@
     const excludeUrl = cfg.dataset.excludeUrl;
     const removeExclusionUrl = cfg.dataset.removeExclusionUrl;
     const exclusionsUrl = cfg.dataset.exclusionsUrl;
+    const activeSourcesUrl = cfg.dataset.activeSourcesUrl;
     const refreshUrl = cfg.dataset.refreshUrl;
     const updateUrl = cfg.dataset.updateUrl;
     const batchUpdateUrl = cfg.dataset.batchUpdateUrl;
 
     const infoBar = document.getElementById("page-info-bar");
     const exclusionsTbody = document.getElementById("exclusions-tbody");
+    const sourcesTbody = document.getElementById("sources-tbody");
     const historyPanel = document.getElementById("history-panel");
+    const sourcesPanel = document.getElementById("sources-panel");
     const exclusionsPanel = document.getElementById("exclusions-panel");
     const historyToolbar = document.getElementById("history-toolbar");
     const batchToolbar = document.getElementById("batch-toolbar");
+    const sourcesSearchInput = document.getElementById("sources-search-input");
+    const sourcesReloadBtn = document.getElementById("sources-reload-btn");
     const searchInput = document.getElementById("search-input");
     const onlySuspect = document.getElementById("only-suspect");
     const refreshSpBtn = document.getElementById("refresh-sp-btn");
@@ -62,7 +67,7 @@
     const COL_VIEW = 0;
     const COL_X_DW = 3;
     const COL_DEVIATION = 6;
-    const COL_X_SCCJ = 11;
+    const COL_X_SCCJ = 12;
 
     const columnMeta = [
         { sortKey: null },
@@ -76,6 +81,7 @@
         { sortKey: "max_price" },
         { sortKey: "avg_count" },
         { sortKey: "last_fabh" },
+        { sortKey: "last_date" },
         { sortKey: "x_sccj" }
     ];
 
@@ -134,6 +140,11 @@
     const moneyRenderer = (instance, td, row, col, prop, value, cellProperties) => {
         Handsontable.renderers.TextRenderer(instance, td, row, col, prop, fmtMoney(value), cellProperties);
         td.style.textAlign = "right";
+    };
+
+    const dateRenderer = (instance, td, row, col, prop, value, cellProperties) => {
+        Handsontable.renderers.TextRenderer(instance, td, row, col, prop, fmtDate(value), cellProperties);
+        td.className = (td.className || "") + " small";
     };
 
     const deviationRenderer = (instance, td, row, col, prop, value, cellProperties) => {
@@ -210,6 +221,7 @@
         max_price: row.max_price,
         avg_count: row.avg_count ?? 0,
         last_fabh: row.last_fabh || "",
+        last_date: row.last_date || null,
         x_sccj: row.x_sccj || ""
     });
 
@@ -273,7 +285,7 @@
             height: hotHeight(),
             colHeaders: [
                 "查看", "元件名称", "规格型号", "单位", "最新价", "均价", "偏离",
-                "最低", "最高", "样本", "最新来源", "厂商"
+                "最低", "最高", "样本", "最新来源", "最新日期", "厂商"
             ],
             columns: [
                 { data: "_view", readOnly: true, width: 56, renderer: viewBtnRenderer },
@@ -287,6 +299,7 @@
                 { data: "max_price", readOnly: true, width: 75, renderer: moneyRenderer },
                 { data: "avg_count", readOnly: true, width: 55, className: "htRight" },
                 { data: "last_fabh", readOnly: true, width: 100, renderer: ellipsisRenderer },
+                { data: "last_date", readOnly: true, width: 100, renderer: dateRenderer },
                 { data: "x_sccj", readOnly: false, width: 110, renderer: ellipsisRenderer }
             ],
             stretchH: "all",
@@ -510,11 +523,14 @@
             const classes = [];
             if (row.isExcluded) classes.push("oa-ph-source-excluded");
             if (row.isSuspect) classes.push("oa-ph-source-suspect");
+            if (row.isInquiryPublish) classes.push("oa-ph-source-inquiry");
             const status = row.isExcluded
                 ? '<span class="badge text-bg-secondary">已剔除</span>'
-                : (row.isSuspect
-                    ? `<span class="badge text-bg-warning" title="${escapeHtml(row.suspectReason || "")}">疑似异常</span>`
-                    : '<span class="text-muted">正常</span>');
+                : (row.isInquiryPublish
+                    ? '<span class="badge text-bg-info">人工纳入</span>'
+                    : (row.isSuspect
+                        ? `<span class="badge text-bg-warning" title="${escapeHtml(row.suspectReason || "")}">疑似异常</span>`
+                        : '<span class="text-muted">正常</span>'));
             const disabled = row.isExcluded ? "disabled" : "";
             return `<tr class="${classes.join(" ")}">
                 <td><input type="checkbox" class="oa-ph-source-cb" data-idx="${idx}" ${disabled} /></td>
@@ -740,10 +756,45 @@
         }
     };
 
+    const loadActiveSources = async () => {
+        if (!activeSourcesUrl || !sourcesTbody) return;
+        sourcesTbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-3">加载中…</td></tr>';
+        try {
+            const kw = sourcesSearchInput?.value?.trim() || "";
+            const resp = await fetch(`${activeSourcesUrl}?keyword=${encodeURIComponent(kw)}`);
+            const data = await resp.json();
+            if (!data.success) {
+                throw new Error(data.message || "加载失败");
+            }
+            const items = data.items || [];
+            if (!items.length) {
+                sourcesTbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-3">暂无有效来源</td></tr>';
+                return;
+            }
+            const typeLabel = (t) => t === "Established" ? "成立" : (t === "Manual" ? "人工" : (t || "—"));
+            sourcesTbody.innerHTML = items.map((row) => `<tr>
+                <td>${escapeHtml(row.fabh)}</td>
+                <td class="small">${escapeHtml(row.famc || "—")}</td>
+                <td>${escapeHtml(row.bjr || "—")}</td>
+                <td>${escapeHtml(typeLabel(row.source_type))}</td>
+                <td>${row.dqzt ?? "—"}</td>
+                <td class="small">${escapeHtml(row.added_by || "—")}</td>
+                <td class="small">${fmtDate(row.added_at)}</td>
+                <td class="small">${fmtDate(row.updated_at)}</td>
+            </tr>`).join("");
+        } catch (err) {
+            sourcesTbody.innerHTML = `<tr><td colspan="8" class="text-center text-danger py-3">${escapeHtml(err.message)}</td></tr>`;
+            setInfo("加载有效来源失败：" + err.message, true);
+        }
+    };
+
     const switchTab = (tab) => {
         const isHistory = tab === "history";
+        const isSources = tab === "sources";
+        const isExclusions = tab === "exclusions";
         historyPanel?.classList.toggle("d-none", !isHistory);
-        exclusionsPanel?.classList.toggle("d-none", isHistory);
+        sourcesPanel?.classList.toggle("d-none", !isSources);
+        exclusionsPanel?.classList.toggle("d-none", !isExclusions);
         historyToolbar?.classList.toggle("d-none", !isHistory);
         batchToolbar?.classList.toggle("d-none", !isHistory);
 
@@ -753,6 +804,9 @@
 
         if (isHistory) {
             loadHistory();
+        } else if (isSources) {
+            flushPendingSaves();
+            loadActiveSources();
         } else {
             flushPendingSaves();
             loadExclusions();
@@ -777,6 +831,14 @@
     onlySuspect?.addEventListener("change", () => {
         currentPage = 1;
         loadHistory();
+    });
+
+    sourcesReloadBtn?.addEventListener("click", () => loadActiveSources());
+    sourcesSearchInput?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            loadActiveSources();
+        }
     });
 
     prevPageBtn?.addEventListener("click", async () => {

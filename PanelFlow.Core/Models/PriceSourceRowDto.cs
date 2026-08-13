@@ -12,6 +12,8 @@ public class PriceSourceRowDto
     public decimal? x_sl { get; set; }
     public DateTime? x_bjb_datetime { get; set; }
     public int dqzt { get; set; }
+    /// <summary>来自 FillPrice「同步到历史价格」的未成立询价发布。</summary>
+    public bool IsInquiryPublish { get; set; }
     public bool IsExcluded { get; set; }
     public bool IsSuspect { get; set; }
     public string? SuspectReason { get; set; }

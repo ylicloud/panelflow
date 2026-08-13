@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using PanelFlow.Core.Interfaces;
 using PanelFlow.Core.Models;
+using PanelFlow.Core.Rules;
 using PanelFlow.Core.Services;
 using PanelFlow.Core.Utilities;
 using PanelFlow.Infrastructure.Data;
@@ -28,6 +29,7 @@ public class QuotationController : Controller
     private readonly IElementDictService _elementDictService;
     private readonly IQuotationStructureService _structureService;
     private readonly IQuotationSummaryService _summaryService;
+    private readonly IPriceHistoryService _priceHistoryService;
 
     public QuotationController(
         IQuotationService quotationService,
@@ -36,7 +38,8 @@ public class QuotationController : Controller
         IAuditLogService auditLogService,
         IElementDictService elementDictService,
         IQuotationStructureService structureService,
-        IQuotationSummaryService summaryService)
+        IQuotationSummaryService summaryService,
+        IPriceHistoryService priceHistoryService)
     {
         _quotationService = quotationService;
         _db = db;
@@ -45,6 +48,7 @@ public class QuotationController : Controller
         _elementDictService = elementDictService;
         _structureService = structureService;
         _summaryService = summaryService;
+        _priceHistoryService = priceHistoryService;
     }
 
     [HttpGet]
@@ -660,8 +664,14 @@ public class QuotationController : Controller
         var loginUserName = (loginUser?.UserName ?? string.Empty).Trim();
         var loginRole = (loginUser?.RoleName ?? string.Empty).Trim();
         var isAdmin = string.Equals(loginRole, RoleNames.Admin, StringComparison.OrdinalIgnoreCase);
+        var isQuoter = string.Equals(loginRole, RoleNames.Quoter, StringComparison.OrdinalIgnoreCase);
         var owner = (dto.Quoter ?? string.Empty).Trim();
-        var canEdit = isAdmin || string.Equals(owner, loginUserName, StringComparison.OrdinalIgnoreCase);
+        var isOwner = string.Equals(owner, loginUserName, StringComparison.OrdinalIgnoreCase);
+        var canEdit = isAdmin || isOwner;
+        // 历史来源白名单：仅报价员本人；管理员不参与业务
+        var canManagePriceSource = isQuoter && isOwner && !isAdmin;
+
+        var membership = await _priceHistoryService.GetSourceMembershipAsync(quotationNo);
 
         var viewModel = new QuotationPriceViewModel
         {
@@ -672,6 +682,9 @@ public class QuotationController : Controller
             TreeNodes = treeNodes,
             AttrNodes = attrNodes,
             CanEdit = canEdit,
+            CanManagePriceSource = canManagePriceSource,
+            IsInPriceSource = membership.IsIncluded,
+            PriceSourceType = membership.SourceType,
             KtlxCabinetCount = ktlxCounts.GetValueOrDefault(BjbKtlxHelper.Cabinet),
             KtlxConsoleCount = ktlxCounts.GetValueOrDefault(BjbKtlxHelper.Console),
             KtlxBoxCount = ktlxCounts.GetValueOrDefault(BjbKtlxHelper.Box),
@@ -1878,6 +1891,7 @@ ORDER BY b.x_bm",
                 Code = (x.x_bm ?? string.Empty).Trim(),
                 Name = (x.x_mc ?? string.Empty).Trim(),
                 Spec = (x.x_ggxh ?? string.Empty).Trim(),
+                Wzdh = (x.x_wzdh ?? string.Empty).Trim(),
                 QuotePrice = x.x_bj_dj ?? 0m,
                 Qty = x.x_sl ?? 0m,
                 FloatRate = x.x_fdds ?? 0m,
@@ -1895,6 +1909,18 @@ ORDER BY b.x_bm",
 
         var components = allRows
             .Where(x => IsFillSummaryComponent(x.Code, x.Name, x.Lx))
+            .Select(x => new
+            {
+                x.Code,
+                x.Name,
+                x.Spec,
+                x.QuotePrice,
+                x.Qty,
+                x.FloatRate,
+                EffectiveWzdh = string.IsNullOrWhiteSpace(x.Wzdh)
+                    ? SpecNormalizer.Normalize(x.Spec)
+                    : x.Wzdh
+            })
             .ToList();
 
         var nameNodes = components
@@ -1915,7 +1941,7 @@ ORDER BY b.x_bm",
                 ? components.Where(x => string.Equals(x.Name, nameFilter, StringComparison.Ordinal)).ToList()
                 : components;
 
-        var groups = scoped
+        var groupDrafts = scoped
             .GroupBy(x => new { x.Name, x.Spec, x.FloatRate, x.QuotePrice })
             .Select(g =>
             {
@@ -1931,10 +1957,15 @@ ORDER BY b.x_bm",
                     .Select(c => cabinetNames.TryGetValue(c, out var n) ? n : c)
                     .Distinct(StringComparer.Ordinal)
                     .ToList();
+                var wzdh = g
+                    .Select(x => x.EffectiveWzdh)
+                    .FirstOrDefault(w => !string.IsNullOrWhiteSpace(w))
+                    ?? string.Empty;
                 return new
                 {
                     x_mc = g.Key.Name,
                     x_ggxh = g.Key.Spec,
+                    x_wzdh = wzdh,
                     unitPrice,
                     x_sl = qty,
                     x_fdds = g.Key.FloatRate,
@@ -1949,19 +1980,76 @@ ORDER BY b.x_bm",
             .ThenBy(x => x.x_ggxh, StringComparer.Ordinal)
             .ThenBy(x => x.x_fdds)
             .ThenBy(x => x.x_bj_dj)
-            .Select((g, index) => new
+            .ToList();
+
+        var distinctWzdh = groupDrafts
+            .Select(g => g.x_wzdh)
+            .Where(w => !string.IsNullOrWhiteSpace(w))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var priceMap = new Dictionary<string, StdPriceHistoryDto>(StringComparer.OrdinalIgnoreCase);
+        if (distinctWzdh.Count > 0)
+        {
+            var priceRecords = await _db.StdPriceHistories
+                .AsNoTracking()
+                .Where(p => distinctWzdh.Contains(p.x_wzdh))
+                .Select(p => new StdPriceHistoryDto
+                {
+                    Wzdh = p.x_wzdh,
+                    LastPrice = p.last_price,
+                    AvgPrice = p.avg_price,
+                    MinPrice = p.min_price,
+                    MaxPrice = p.max_price,
+                    AvgCount = p.avg_count
+                })
+                .ToListAsync();
+
+            foreach (var rec in priceRecords)
             {
-                seq = index + 1,
-                g.x_mc,
-                g.x_ggxh,
-                g.unitPrice,
-                g.x_sl,
-                g.x_fdds,
-                g.x_bj_dj,
-                g.amount,
-                g.codes,
-                g.cabinets,
-                g.rowCount
+                var key = (rec.Wzdh ?? string.Empty).Trim();
+                if (!string.IsNullOrEmpty(key))
+                    priceMap[key] = rec;
+            }
+        }
+
+        var groups = groupDrafts
+            .Select((g, index) =>
+            {
+                ReferencePriceRow? refPrice = null;
+                if (!string.IsNullOrWhiteSpace(g.x_wzdh)
+                    && priceMap.TryGetValue(g.x_wzdh, out var hist))
+                {
+                    refPrice = new ReferencePriceRow
+                    {
+                        LastPrice = hist.LastPrice,
+                        AvgPrice = hist.AvgPrice,
+                        MinPrice = hist.MinPrice,
+                        MaxPrice = hist.MaxPrice,
+                        AvgCount = hist.AvgCount
+                    };
+                }
+
+                return new
+                {
+                    seq = index + 1,
+                    g.x_mc,
+                    g.x_ggxh,
+                    g.x_wzdh,
+                    g.unitPrice,
+                    g.x_sl,
+                    g.x_fdds,
+                    g.x_bj_dj,
+                    g.amount,
+                    g.codes,
+                    g.cabinets,
+                    g.rowCount,
+                    lastPrice = refPrice?.LastPrice,
+                    avgPrice = refPrice?.AvgPrice,
+                    minPrice = refPrice?.MinPrice,
+                    maxPrice = refPrice?.MaxPrice,
+                    avgCount = refPrice?.AvgCount
+                };
             })
             .ToList();
 
@@ -1975,6 +2063,22 @@ ORDER BY b.x_bm",
             names = nameNodes,
             rows = groups
         });
+    }
+
+    /// <summary>
+    /// 汇总视图：按型号指纹取最近 N 条历史价格来源（只读，默认 10）。
+    /// </summary>
+    [HttpGet]
+    public async Task<IActionResult> GetRecentPriceSources(string xWzdh, int take = 10)
+    {
+        var wzdh = (xWzdh ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(wzdh))
+            return BadRequest(new { success = false, message = "型号指纹不能为空" });
+
+        take = Math.Clamp(take, 1, 50);
+        var items = await _priceHistoryService.GetSourceRowsAsync(wzdh);
+        var recent = items.Take(take).ToList();
+        return Ok(new { success = true, x_wzdh = wzdh, items = recent });
     }
 
     /// <summary>
@@ -3670,6 +3774,179 @@ WHERE fabh = {fabh}
                 Message = "自动填价失败，请稍后重试"
             });
         }
+    }
+
+    /// <summary>
+    /// 汇总视图：预览纳入历史来源前的大幅变价清单。
+    /// </summary>
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> PreviewSyncPriceToHistory([FromBody] SyncPriceToHistoryRequest? request)
+    {
+        var access = await ValidatePriceSourceOwnerQuoterAsync(request?.Fabh);
+        if (access.ErrorResult != null)
+            return access.ErrorResult;
+
+        var (success, message, preview) = await _priceHistoryService.PreviewPublishFromQuotationAsync(access.Fabh!);
+        if (!success || preview == null)
+            return BadRequest(new { success = false, message });
+
+        return Ok(new
+        {
+            success = true,
+            preview = new
+            {
+                insertCount = preview.InsertCount,
+                updateCount = preview.UpdateCount,
+                zeroPriceSkipped = preview.ZeroPriceSkipped,
+                noSpecSkipped = preview.NoSpecSkipped,
+                conflictFingerprintCount = preview.ConflictFingerprintCount,
+                publishCandidateCount = preview.PublishCandidateCount,
+                requiresLargeChangeConfirm = preview.RequiresLargeChangeConfirm,
+                largeChanges = preview.LargeChanges.Select(x => new
+                {
+                    x.x_wzdh,
+                    x.x_mc,
+                    x.x_ggxh,
+                    historyLastPrice = x.HistoryLastPrice,
+                    historyLastFabh = x.HistoryLastFabh,
+                    historyLastDate = x.HistoryLastDate,
+                    currentPrice = x.CurrentPrice,
+                    changePercent = x.ChangePercent
+                })
+            }
+        });
+    }
+
+    /// <summary>
+    /// 汇总视图：纳入历史来源白名单并刷新历史价格（仅报价员本人）。
+    /// </summary>
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> IncludePriceSource([FromBody] SyncPriceToHistoryRequest? request)
+    {
+        var access = await ValidatePriceSourceOwnerQuoterAsync(request?.Fabh);
+        if (access.ErrorResult != null)
+            return access.ErrorResult;
+
+        var result = await _priceHistoryService.IncludeSourceAndRefreshAsync(
+            access.Fabh!,
+            access.UserName!,
+            request?.ConfirmLargeChanges == true);
+
+        if (!result.Success)
+        {
+            return BadRequest(new
+            {
+                success = false,
+                message = result.Message,
+                requiresLargeChangeConfirm = result.RequiresLargeChangeConfirm,
+                preview = new
+                {
+                    insertCount = result.InsertCount,
+                    updateCount = result.UpdateCount,
+                    zeroPriceSkipped = result.ZeroPriceSkipped,
+                    noSpecSkipped = result.NoSpecSkipped,
+                    conflictFingerprintCount = result.ConflictFingerprintCount,
+                    requiresLargeChangeConfirm = result.RequiresLargeChangeConfirm,
+                    largeChanges = result.LargeChanges.Select(x => new
+                    {
+                        x.x_wzdh,
+                        x.x_mc,
+                        x.x_ggxh,
+                        historyLastPrice = x.HistoryLastPrice,
+                        historyLastFabh = x.HistoryLastFabh,
+                        historyLastDate = x.HistoryLastDate,
+                        currentPrice = x.CurrentPrice,
+                        changePercent = x.ChangePercent
+                    })
+                }
+            });
+        }
+
+        return Ok(new
+        {
+            success = true,
+            message = result.Message,
+            insertCount = result.InsertCount,
+            updateCount = result.UpdateCount,
+            zeroPriceSkipped = result.ZeroPriceSkipped,
+            isInPriceSource = true
+        });
+    }
+
+    /// <summary>
+    /// 汇总视图：移出历史来源白名单并刷新历史价格（仅报价员本人）。
+    /// </summary>
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> ExcludePriceSource([FromBody] SyncPriceToHistoryRequest? request)
+    {
+        var access = await ValidatePriceSourceOwnerQuoterAsync(request?.Fabh);
+        if (access.ErrorResult != null)
+            return access.ErrorResult;
+
+        var result = await _priceHistoryService.ExcludeSourceAndRefreshAsync(access.Fabh!, access.UserName!);
+        if (!result.Success)
+            return BadRequest(new { success = false, message = result.Message });
+
+        return Ok(new { success = true, message = result.Message, isInPriceSource = false });
+    }
+
+    /// <summary>查询当前报价单是否在有效历史来源白名单（只读，任意登录用户）。</summary>
+    [HttpGet]
+    public async Task<IActionResult> GetPriceSourceMembership(string id)
+    {
+        var fabh = (id ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(fabh))
+            return BadRequest(new { success = false, message = "报价单编号不能为空" });
+
+        var membership = await _priceHistoryService.GetSourceMembershipAsync(fabh);
+        return Ok(new
+        {
+            success = true,
+            isIncluded = membership.IsIncluded,
+            sourceType = membership.SourceType,
+            addedAt = membership.AddedAt
+        });
+    }
+
+    /// <summary>已废弃：请改用 IncludePriceSource。</summary>
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public Task<IActionResult> SyncPriceToHistory([FromBody] SyncPriceToHistoryRequest? request)
+        => IncludePriceSource(request);
+
+    private async Task<(IActionResult? ErrorResult, string? Fabh, string? UserName)> ValidatePriceSourceOwnerQuoterAsync(
+        string? fabhRaw)
+    {
+        if (string.IsNullOrWhiteSpace(fabhRaw))
+            return (BadRequest(new { success = false, message = "报价单编号不能为空" }), null, null);
+
+        var fabh = fabhRaw.Trim();
+        var loginUser = HttpContext.Session.GetLoginUser();
+        if (loginUser == null || string.IsNullOrWhiteSpace(loginUser.UserName))
+            return (Unauthorized(new { success = false, message = "登录已失效，请重新登录后再试" }), null, null);
+
+        var loginUserName = loginUser.UserName.Trim();
+        var loginRole = (loginUser.RoleName ?? string.Empty).Trim();
+        var isAdmin = string.Equals(loginRole, RoleNames.Admin, StringComparison.OrdinalIgnoreCase);
+        var isQuoter = string.Equals(loginRole, RoleNames.Quoter, StringComparison.OrdinalIgnoreCase);
+
+        if (isAdmin || !isQuoter)
+            return (StatusCode(403, new { success = false, message = "仅报价员可维护历史来源；管理员不参与此业务" }), null, null);
+
+        var quotation = await _db.BjfatQuotations
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.fabh == fabh);
+        if (quotation == null)
+            return (NotFound(new { success = false, message = "报价单不存在" }), null, null);
+
+        var owner = (quotation.bjr ?? string.Empty).Trim();
+        if (!string.Equals(owner, loginUserName, StringComparison.OrdinalIgnoreCase))
+            return (StatusCode(403, new { success = false, message = "只能维护自己创建的报价单的历史来源" }), null, null);
+
+        return (null, fabh, loginUserName);
     }
 
     /// <summary>
@@ -5531,6 +5808,14 @@ public class QuotationPlanSaveRequest
 public class AutoFillPriceRequest
 {
     public string Fabh { get; set; } = string.Empty;
+}
+
+public class SyncPriceToHistoryRequest
+{
+    public string Fabh { get; set; } = string.Empty;
+
+    /// <summary>存在超 50% 变价时须为 true，否则服务端拒绝写入。</summary>
+    public bool ConfirmLargeChanges { get; set; }
 }
 
 public class QuotationProjectSummarySaveRequest

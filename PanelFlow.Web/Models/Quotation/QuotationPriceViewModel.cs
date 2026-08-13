@@ -20,6 +20,17 @@ public class QuotationPriceViewModel
     public bool CanEdit { get; set; }
 
     /// <summary>
+    /// 是否可在汇总视图操作历史来源白名单（仅报价员本人；管理员不可）。
+    /// </summary>
+    public bool CanManagePriceSource { get; set; }
+
+    /// <summary>当前报价单是否在有效历史来源白名单（is_active）。</summary>
+    public bool IsInPriceSource { get; set; }
+
+    /// <summary>白名单来源类型：Manual / Established。</summary>
+    public string? PriceSourceType { get; set; }
+
+    /// <summary>
     /// 是否为只读详情页（Details 与 FillPrice 共用模板时设为 true）。
     /// </summary>
     public bool IsReadOnlyView { get; set; }

@@ -5,6 +5,7 @@
     var excludeUrl = Url.Action("Exclude", "PriceHistory") ?? string.Empty;
     var removeExclusionUrl = Url.Action("RemoveExclusion", "PriceHistory") ?? string.Empty;
     var exclusionsUrl = Url.Action("Exclusions", "PriceHistory") ?? string.Empty;
+    var activeSourcesUrl = Url.Action("ActiveSources", "PriceHistory") ?? string.Empty;
     var refreshUrl = Url.Action("Refresh", "PriceHistory") ?? string.Empty;
     var updateUrl = Url.Action("UpdateAttributes", "PriceHistory") ?? string.Empty;
     var batchUpdateUrl = Url.Action("BatchUpdateAttributes", "PriceHistory") ?? string.Empty;
@@ -18,6 +19,9 @@
         <ul class="nav nav-pills" id="main-tabs">
             <li class="nav-item">
                 <button type="button" class="nav-link active" data-tab="history">历史价格</button>
+            </li>
+            <li class="nav-item">
+                <button type="button" class="nav-link" data-tab="sources">有效来源</button>
             </li>
             <li class="nav-item">
                 <button type="button" class="nav-link" data-tab="exclusions">剔除清单</button>
@@ -47,9 +51,9 @@
     </div>
     <div id="page-info-bar" class="small text-muted mt-2"></div>
     <div class="small text-muted mt-1">
-        异常判定：最新价偏离均价超过 20%（低价元件如端子、保险丝只要均价与最新价接近即视为正常）。
-        剔除异常来源后请点击「重新生成历史价格」刷新聚合表；不修改已成立报价单的 BJB 原始数据。
-        单位、厂商可直接在表格中编辑；已填写的单位/厂商在重新生成时不会被 BJB 来源覆盖。
+        历史价仅聚合「有效来源」白名单中的报价单（再减去剔除清单）。
+        纳入/移出请由<strong>报价员本人</strong>在 FillPrice 汇总视图操作；本页「有效来源」只读浏览。管理员不参与纳入/移出。
+        异常判定：最新价偏离均价超过 20%。单位、厂商可直接在表格中编辑。
     </div>
 </div>
 
@@ -65,7 +69,36 @@
     </div>
 </div>
 
+<div class="oa-card d-none" id="sources-panel">
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+        <input id="sources-search-input" type="search" class="form-control form-control-sm oa-ph-search"
+               placeholder="搜索方案号/名称/报价人/类型…" />
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="sources-reload-btn">刷新</button>
+    </div>
+    <div class="small text-muted mb-2">纳入与移出仅能在本人报价单的 FillPrice 汇总视图操作。</div>
+    <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>方案编号</th>
+                    <th>方案名称</th>
+                    <th>报价人</th>
+                    <th>来源类型</th>
+                    <th>状态 dqzt</th>
+                    <th>纳入人</th>
+                    <th>纳入时间</th>
+                    <th>更新时间</th>
+                </tr>
+            </thead>
+            <tbody id="sources-tbody">
+                <tr><td colspan="8" class="text-center text-muted py-3">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
 <div class="oa-card d-none" id="exclusions-panel">
+    <div class="small text-muted mb-2">剔除清单为细粒度补充（整单或按型号）；主路径请使用「有效来源」。</div>
     <div class="table-responsive">
         <table class="table table-sm table-hover align-middle mb-0">
             <thead>
@@ -149,6 +182,7 @@
      data-exclude-url="@excludeUrl"
      data-remove-exclusion-url="@removeExclusionUrl"
      data-exclusions-url="@exclusionsUrl"
+     data-active-sources-url="@activeSourcesUrl"
      data-refresh-url="@refreshUrl"
      data-update-url="@updateUrl"
      data-batch-update-url="@batchUpdateUrl"></div>

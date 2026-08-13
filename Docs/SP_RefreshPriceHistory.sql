@@ -3,11 +3,17 @@
 -- 功能：每日刷新 STD_PRICE_HISTORY 聚合表
 -- 执行频率：SQL Server Agent 每天凌晨 2:00
 -- 数据库：SQL Server 2022
--- 依赖：STD_PRICE_EXCLUSION 剔除来源表（见 create-std-price-exclusion.sql）
+-- 依赖：
+--   STD_PRICE_SOURCE    有效来源白名单（见 create-std-price-source.sql）
+--   STD_PRICE_EXCLUSION 剔除来源表（见 create-std-price-exclusion.sql）
 --
--- 筛选口径：
---   - 仅纳入 x_bjb_datetime 非空且在近 5 年内的元件行（排除早期无报价日期的陈旧数据）
---   - 排除 STD_PRICE_EXCLUSION 中标记的整单或按型号来源
+-- 口径：
+--   - 仅白名单 is_active=1 的报价单参与聚合
+--   - 再排除 STD_PRICE_EXCLUSION
+--   - 仅 x_bjb_datetime 非空且近 5 年、x_lx=11、x_bj_dj>0
+--   - 刷新前：将尚不在白名单、且近 5 年有有效元件价的已成立单 INSERT 为 Established
+--     （不复活 is_active=0；口径与 create-std-price-source 种子一致）
+--   - 刷新前：白名单中已 dqzt=10 的行 source_type 更新为 Established
 -- ============================================================
 
 USE [DKZX_MIS_MSSQL]
@@ -20,7 +26,44 @@ BEGIN
 
     DECLARE @fiveYearsAgo DATETIME = DATEADD(YEAR, -5, GETDATE());
 
-    -- CTE 1: 取每个 x_wzdh 在近 5 年内的最新一条记录（按 fabh 降序）
+    -- 1) 新已成立单进入白名单（仅 INSERT 缺失 fabh；须近 5 年有有效元件价；不复活已移出）
+    INSERT INTO [dbo].[STD_PRICE_SOURCE] (fabh, source_type, is_active, added_by, added_at, updated_at)
+    SELECT
+        LTRIM(RTRIM(f.fabh)),
+        'Established',
+        1,
+        N'system-established',
+        GETDATE(),
+        GETDATE()
+    FROM BJFAT f
+    WHERE f.dqzt = 10
+      AND LTRIM(RTRIM(ISNULL(f.fabh, ''))) <> ''
+      AND EXISTS (
+          SELECT 1
+          FROM BJB b
+          WHERE LTRIM(RTRIM(b.fabh)) = LTRIM(RTRIM(f.fabh))
+            AND b.x_lx = 11
+            AND b.x_bj_dj > 0
+            AND b.x_wzdh IS NOT NULL
+            AND LTRIM(RTRIM(b.x_wzdh)) <> ''
+            AND b.x_bjb_datetime IS NOT NULL
+            AND b.x_bjb_datetime >= @fiveYearsAgo
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM [dbo].[STD_PRICE_SOURCE] s
+          WHERE LTRIM(RTRIM(s.fabh)) = LTRIM(RTRIM(f.fabh))
+      );
+
+    -- 2) 已在白名单且现为已成立 → 来源类型改为 Established（不改 is_active）
+    UPDATE s
+    SET s.source_type = 'Established',
+        s.updated_at = GETDATE()
+    FROM [dbo].[STD_PRICE_SOURCE] s
+    INNER JOIN BJFAT f ON LTRIM(RTRIM(s.fabh)) = LTRIM(RTRIM(f.fabh))
+    WHERE f.dqzt = 10
+      AND s.source_type <> 'Established';
+
+    -- 3) 聚合
     ;WITH LatestRow AS (
         SELECT
             LTRIM(RTRIM(b.x_wzdh))          AS x_wzdh,
@@ -33,25 +76,24 @@ BEGIN
             b.x_bjb_datetime,
             ROW_NUMBER() OVER (
                 PARTITION BY LTRIM(RTRIM(b.x_wzdh))
-                ORDER BY b.fabh DESC
+                ORDER BY b.x_bjb_datetime DESC, b.fabh DESC
             ) AS rn
         FROM BJB b
-        INNER JOIN BJFAT f ON LTRIM(RTRIM(b.fabh)) = LTRIM(RTRIM(f.fabh))
+        INNER JOIN [dbo].[STD_PRICE_SOURCE] s
+            ON LTRIM(RTRIM(b.fabh)) = LTRIM(RTRIM(s.fabh))
+           AND s.is_active = 1
         WHERE b.x_wzdh IS NOT NULL
           AND LTRIM(RTRIM(b.x_wzdh)) != ''
           AND b.x_bjb_datetime IS NOT NULL
           AND b.x_bjb_datetime >= @fiveYearsAgo
           AND b.x_lx = 11
           AND b.x_bj_dj > 0
-          AND f.dqzt = 10
           AND NOT EXISTS (
               SELECT 1 FROM [dbo].[STD_PRICE_EXCLUSION] e
               WHERE LTRIM(RTRIM(e.fabh)) = LTRIM(RTRIM(b.fabh))
                 AND (e.x_wzdh IS NULL OR LTRIM(RTRIM(e.x_wzdh)) = LTRIM(RTRIM(b.x_wzdh)))
           )
     ),
-
-    -- CTE 2: 按 x_wzdh 聚合近 5 年统计数据（x_bjb_datetime 非空）
     RecentStats AS (
         SELECT
             LTRIM(RTRIM(b.x_wzdh))          AS x_wzdh,
@@ -60,14 +102,15 @@ BEGIN
             MIN(b.x_bj_dj)                  AS min_price,
             MAX(b.x_bj_dj)                  AS max_price
         FROM BJB b
-        INNER JOIN BJFAT f ON LTRIM(RTRIM(b.fabh)) = LTRIM(RTRIM(f.fabh))
+        INNER JOIN [dbo].[STD_PRICE_SOURCE] s
+            ON LTRIM(RTRIM(b.fabh)) = LTRIM(RTRIM(s.fabh))
+           AND s.is_active = 1
         WHERE b.x_wzdh IS NOT NULL
           AND LTRIM(RTRIM(b.x_wzdh)) != ''
           AND b.x_bjb_datetime IS NOT NULL
           AND b.x_bjb_datetime >= @fiveYearsAgo
           AND b.x_lx = 11
           AND b.x_bj_dj > 0
-          AND f.dqzt = 10
           AND NOT EXISTS (
               SELECT 1 FROM [dbo].[STD_PRICE_EXCLUSION] e
               WHERE LTRIM(RTRIM(e.fabh)) = LTRIM(RTRIM(b.fabh))
@@ -75,8 +118,6 @@ BEGIN
           )
         GROUP BY LTRIM(RTRIM(b.x_wzdh))
     ),
-
-    -- CTE 3: 合并最新行与统计数据
     SourceData AS (
         SELECT
             lr.x_wzdh,
@@ -95,8 +136,6 @@ BEGIN
         LEFT JOIN RecentStats rs ON lr.x_wzdh = rs.x_wzdh
         WHERE lr.rn = 1
     )
-
-    -- MERGE: upsert 到 STD_PRICE_HISTORY，并删除已无有效来源的型号
     MERGE INTO [dbo].[STD_PRICE_HISTORY] AS target
     USING SourceData AS source
     ON target.x_wzdh = source.x_wzdh
