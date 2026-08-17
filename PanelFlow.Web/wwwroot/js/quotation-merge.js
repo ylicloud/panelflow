@@ -25,7 +25,7 @@
         return;
     }
 
-    const colHeaders = ["序号", "单元号", "名称", "规格", "单价", "数量", "生产厂家", "总价"];
+    const colHeaders = ["序号", "单元号", "名称", "规格", "单价", "数量", "生产厂家", "总价", "备注"];
     let selectedFiles = [];
     let hasMergedData = false;
     let hasExported = false;  // 是否已导出
@@ -47,7 +47,7 @@
         data: [],
         rowHeaders: true,
         colHeaders,
-        columns: Array.from({ length: 8 }, () => ({ type: "text" })),
+        columns: Array.from({ length: 9 }, () => ({ type: "text" })),
         stretchH: "all",
         width: "100%",
         height: "100%",

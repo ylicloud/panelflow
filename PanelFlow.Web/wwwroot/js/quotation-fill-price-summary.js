@@ -277,77 +277,120 @@
 
     /** 本页生命周期内：首次改价/点数已确认过跨柜影响；离开页面再进会重置 */
     let summaryWriteAcknowledged = false;
+    /** 串行写回队列，避免拖填多行时 syncInFlight 丢掉后续变更 */
+    let writeChain = Promise.resolve();
 
-    const previewAndConfirmPrice = async (meta, oldFdds, oldBj, newFdds, newBj) => {
-        // 进入本页后仅第 1 次改点数/报价弹出总提示；同页后续跳过以加快报价
-        if (!summaryWriteAcknowledged) {
-            const ok = window.confirm(
-                "修改会影响本报价单内所有同规格元件的价格，请确认。"
-            );
-            if (!ok) {
-                return false;
-            }
-            summaryWriteAcknowledged = true;
-        }
+    const rollbackGroupRow = (rowIndex, oldFdds, oldBj) => {
+        if (!hot || rowIndex < 0) return;
+        hot.setDataAtCell(rowIndex, COL.FDDS, fmt2(oldFdds), "rollback");
+        hot.setDataAtCell(rowIndex, COL.BJ, fmt2(oldBj), "rollback");
+        recalculateRowDerived(rowIndex);
+    };
 
+    /** 进入本页后仅第 1 次写回前弹出常规确认（点数拖填若尚未确认过也只弹这一次）。 */
+    const confirmFirstWriteIfNeeded = () => {
+        if (summaryWriteAcknowledged) return true;
+        const ok = window.confirm(
+            "修改会影响本报价单内所有同规格元件的价格，请确认。"
+        );
+        if (!ok) return false;
+        summaryWriteAcknowledged = true;
+        return true;
+    };
+
+    const confirmPctIfNeeded = (oldBj, newBj) => {
         const needPct =
             oldBj !== 0 &&
             newBj !== 0 &&
             Math.abs(newBj - oldBj) / Math.abs(oldBj) > 0.3;
-        if (needPct) {
-            return window.confirm(
-                `报价变动超过 30%（${fmt2(oldBj)} → ${fmt2(newBj)}）。\n请再次确认是否继续？`
-            );
-        }
-        return true;
+        if (!needPct) return true;
+        return window.confirm(
+            `报价变动超过 30%（${fmt2(oldBj)} → ${fmt2(newBj)}）。\n请再次确认是否继续？`
+        );
     };
 
-    const applyGroupPrice = async (rowIndex, newFdds, newBj, oldFdds, oldBj) => {
-        if (syncInFlight || globalReadOnly || !applyPriceUrl || isTotalRow(rowIndex)) return;
-        const meta = groupMeta[rowIndex];
-        if (!meta) return;
+    const postApplyGroupPrice = async (item) => {
+        const token = getAntiForgeryToken();
+        const response = await fetch(applyPriceUrl, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                ...(token ? { RequestVerificationToken: token } : {})
+            },
+            body: JSON.stringify({
+                name: item.name,
+                spec: item.spec,
+                oldFloatRate: item.oldFdds,
+                oldQuotePrice: item.oldBj,
+                newFloatRate: item.newFdds,
+                newQuotePrice: item.newBj
+            })
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || payload.success === false) {
+            throw new Error(payload.message || "写回失败");
+        }
+        return payload.message || "已写回。";
+    };
 
-        const ok = await previewAndConfirmPrice(meta, oldFdds, oldBj, newFdds, newBj);
-        if (!ok) {
-            hot.setDataAtCell(rowIndex, COL.FDDS, fmt2(oldFdds), "rollback");
-            hot.setDataAtCell(rowIndex, COL.BJ, fmt2(oldBj), "rollback");
-            recalculateRowDerived(rowIndex);
+    /**
+     * 批量串行写回。items: { row, name, spec, newFdds, newBj, oldFdds, oldBj }[]
+     * isFddsAutofill：点数拖填；确认后本页已 acknowledge 则不再弹窗。
+     */
+    const applyGroupPriceBatch = async (items) => {
+        if (globalReadOnly || !applyPriceUrl || !items?.length) return;
+
+        if (!confirmFirstWriteIfNeeded()) {
+            items.forEach((it) => rollbackGroupRow(it.row, it.oldFdds, it.oldBj));
             setMessage("已取消写回。", false);
             return;
         }
 
+        const toWrite = [];
+        for (const it of items) {
+            if (it.newBj !== it.oldBj && !confirmPctIfNeeded(it.oldBj, it.newBj)) {
+                rollbackGroupRow(it.row, it.oldFdds, it.oldBj);
+                setMessage("已取消该行写回。", false);
+                continue;
+            }
+            toWrite.push(it);
+        }
+        if (toWrite.length === 0) return;
+
         syncInFlight = true;
         try {
-            const token = getAntiForgeryToken();
-            const response = await fetch(applyPriceUrl, {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    ...(token ? { RequestVerificationToken: token } : {})
-                },
-                body: JSON.stringify({
-                    name: meta.name,
-                    spec: meta.spec,
-                    oldFloatRate: oldFdds,
-                    oldQuotePrice: oldBj,
-                    newFloatRate: newFdds,
-                    newQuotePrice: newBj
-                })
-            });
-            const payload = await response.json().catch(() => ({}));
-            if (!response.ok || payload.success === false) {
-                throw new Error(payload.message || "写回失败");
+            let lastMessage = "";
+            let okCount = 0;
+            for (const it of toWrite) {
+                try {
+                    lastMessage = await postApplyGroupPrice(it);
+                    okCount += 1;
+                } catch (error) {
+                    rollbackGroupRow(it.row, it.oldFdds, it.oldBj);
+                    setMessage(error instanceof Error ? error.message : "写回失败", true);
+                }
             }
-            setMessage(payload.message || "已写回。", false);
-            await loadGroups(currentNameFilter, currentEmptyNameOnly);
-        } catch (error) {
-            hot.setDataAtCell(rowIndex, COL.FDDS, fmt2(oldFdds), "rollback");
-            hot.setDataAtCell(rowIndex, COL.BJ, fmt2(oldBj), "rollback");
-            recalculateRowDerived(rowIndex);
-            setMessage(error instanceof Error ? error.message : "写回失败", true);
+            if (okCount > 0) {
+                setMessage(
+                    okCount === 1
+                        ? lastMessage
+                        : `已写回 ${okCount} 组点数/报价。${lastMessage || ""}`.trim(),
+                    false
+                );
+                await loadGroups(currentNameFilter, currentEmptyNameOnly);
+            }
         } finally {
             syncInFlight = false;
         }
+    };
+
+    const enqueueGroupPriceBatch = (items) => {
+        if (!items?.length) return;
+        writeChain = writeChain
+            .then(() => applyGroupPriceBatch(items))
+            .catch((error) => {
+                setMessage(error instanceof Error ? error.message : "写回失败", true);
+            });
     };
 
     const clearFindHits = () => {
@@ -848,16 +891,35 @@
         afterOnCellMouseOut() {
             hideRefTooltip();
         },
+        /** 仅允许从「点数」列拖填；报价列禁止右下角拖填。 */
+        beforeAutofill(_selectionData, sourceRange) {
+            if (globalReadOnly) return false;
+            if (!sourceRange?.from || !sourceRange?.to) return false;
+            const minCol = Math.min(sourceRange.from.col, sourceRange.to.col);
+            const maxCol = Math.max(sourceRange.from.col, sourceRange.to.col);
+            if (minCol !== COL.FDDS || maxCol !== COL.FDDS) {
+                setMessage("报价列不支持拖填，请逐格修改；点数可拖填统一设置。", true);
+                return false;
+            }
+        },
         afterChange(changes, source) {
-            if (!changes || source === "loadData" || source === "recalc" || source === "rollback" || syncInFlight) {
+            if (!changes || source === "loadData" || source === "recalc" || source === "rollback") {
                 return;
             }
-            const pending = new Map();
+            const isAutofill = source === "Autofill.fill";
+            const pending = [];
             changes.forEach(([row, col]) => {
                 if (isTotalRow(row) || row >= groupMeta.length) return;
                 if (col !== COL.FDDS && col !== COL.BJ) return;
                 const meta = groupMeta[row];
                 if (!meta) return;
+
+                // 防御：拖填不应改到报价列（beforeAutofill 已拦；此处再回滚）
+                if (isAutofill && col === COL.BJ) {
+                    hot.setDataAtCell(row, COL.BJ, fmt2(meta.bj), "rollback");
+                    return;
+                }
+
                 const newFdds = parseNum(hot.getDataAtCell(row, COL.FDDS));
                 const newBj = parseNum(hot.getDataAtCell(row, COL.BJ));
                 if (newBj < 0) {
@@ -870,11 +932,24 @@
                     return;
                 }
                 recalculateRowDerived(row);
-                pending.set(row, { newFdds, newBj, oldFdds: meta.fdds, oldBj: meta.bj });
+                // 同一行点数+报价同时变时合并为一条
+                const existing = pending.find((p) => p.row === row);
+                if (existing) {
+                    existing.newFdds = newFdds;
+                    existing.newBj = newBj;
+                } else {
+                    pending.push({
+                        row,
+                        name: meta.name,
+                        spec: meta.spec,
+                        newFdds,
+                        newBj,
+                        oldFdds: meta.fdds,
+                        oldBj: meta.bj
+                    });
+                }
             });
-            pending.forEach((v, row) => {
-                applyGroupPrice(row, v.newFdds, v.newBj, v.oldFdds, v.oldBj);
-            });
+            enqueueGroupPriceBatch(pending);
         }
     });
 

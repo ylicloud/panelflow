@@ -5082,7 +5082,8 @@ WHERE fabh = {fabh}
                 "0.0",
                 "1",
                 string.Empty,
-                "0.0"
+                "0.0",
+                string.Empty
             });
 
             for (var r = dataStartRow; r <= sheet.LastRowNum; r++)
@@ -5102,6 +5103,9 @@ WHERE fabh = {fabh}
                 var vendor = colVendorIndex >= 0
                     ? formatter.FormatCellValue(row.GetCell(colVendorIndex), evaluator).Trim()
                     : string.Empty;
+                var remark = colRemarkIndex >= 0
+                    ? formatter.FormatCellValue(row.GetCell(colRemarkIndex), evaluator).Trim()
+                    : string.Empty;
 
                 if (string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(spec) && string.IsNullOrWhiteSpace(qty))
                     continue;
@@ -5120,7 +5124,8 @@ WHERE fabh = {fabh}
                     "0.0",
                     qtyValue.ToString(CultureInfo.InvariantCulture),
                     vendor,
-                    "0.0"
+                    "0.0",
+                    remark
                 });
 
                 if (rows.Count >= 5000)
@@ -5324,7 +5329,7 @@ WHERE fabh = {fabh}
 
                 // 插入 UnitHeaderRow
                 seqNo++;
-                rows.Add(new List<string> { seqNo.ToString(), unitCode, "", "", "", "1", "", "" });
+                rows.Add(new List<string> { seqNo.ToString(), unitCode, "", "", "", "1", "", "", "" });
 
                 if (rows.Count >= 5000)
                 {
@@ -5357,9 +5362,21 @@ WHERE fabh = {fabh}
                     consecutiveEmptyRows = 0;
 
                     var vendorValue = dataRow?.GetCell(colVendor)?.ToString()?.Trim() ?? "";
+                    var remarkValue = dataRow?.GetCell(colRemark)?.ToString()?.Trim() ?? "";
 
                     seqNo++;
-                    rows.Add(new List<string> { seqNo.ToString(), "", nameValue, specValue, "0.0", qtyValue, vendorValue, "0.0" });
+                    rows.Add(new List<string>
+                    {
+                        seqNo.ToString(),
+                        "",
+                        nameValue,
+                        specValue,
+                        "0.0",
+                        qtyValue,
+                        vendorValue,
+                        "0.0",
+                        remarkValue
+                    });
 
                     if (rows.Count >= 5000)
                     {
@@ -5438,7 +5455,7 @@ WHERE fabh = {fabh}
 
         var workbook = new XSSFWorkbook();
         var sheet = workbook.CreateSheet("合并元件表");
-        var headers = new[] { "序号", "单元号", "名称", "规格", "单价", "数量", "生产厂家", "总价" };
+        var headers = new[] { "序号", "单元号", "名称", "规格", "单价", "数量", "生产厂家", "总价", "备注" };
 
         var headerRow = sheet.CreateRow(0);
         for (var c = 0; c < headers.Length; c++)
@@ -5451,14 +5468,14 @@ WHERE fabh = {fabh}
         {
             var row = sheet.CreateRow(r + 1);
             var cols = rows[r] ?? [];
-            for (var c = 0; c < 8; c++)
+            for (var c = 0; c < headers.Length; c++)
             {
                 var value = c < cols.Count ? (cols[c] ?? string.Empty) : string.Empty;
                 row.CreateCell(c).SetCellValue(value);
             }
         }
 
-        for (var c = 0; c < 8; c++)
+        for (var c = 0; c < headers.Length; c++)
         {
             sheet.AutoSizeColumn(c);
         }
