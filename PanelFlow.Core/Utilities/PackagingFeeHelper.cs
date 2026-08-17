@@ -1,7 +1,7 @@
 namespace PanelFlow.Core.Utilities;
 
 /// <summary>
-/// 包装费：垫尺寸体积 → 查费率档 → Round(x*p)*1.14*1.03。
+/// 包装费计算：标准尺寸固定总价优先；否则体积/出口 JG ×1.14×1.03 后抹个位。
 /// </summary>
 public static class PackagingFeeHelper
 {
@@ -11,11 +11,21 @@ public static class PackagingFeeHelper
     public const decimal TaxFactor = 1.14m;
     public const decimal ExtraFactor = 1.03m;
 
+    public const string HousingTypeFbt = "FBT柜";
+    public const string HousingTypeRittalLike = "仿威图柜";
+
+    public const string PackModeDomestic = "domestic";
+    public const string PackModeExport = "export";
+
     public readonly record struct RateBand(decimal Zd, decimal Zg, decimal Jg);
 
-    /// <summary>
-    /// 垫尺寸体积（m³）：(H+300)*(W+200)*(D+200)/1e9。
-    /// </summary>
+    public readonly record struct StdPackRow(
+        string HousingType,
+        string Spec,
+        decimal? PackDomestic,
+        decimal? PackExport);
+
+    /// <summary>垫尺寸体积（m³）。</summary>
     public static bool TryComputePaddedVolumeM3(string? spec, out decimal volumeM3, out string? error)
     {
         volumeM3 = 0m;
@@ -37,7 +47,6 @@ public static class PackagingFeeHelper
         return true;
     }
 
-    /// <summary>按顺序取首条 ZD≤x≤ZG 的 JG。</summary>
     public static bool TryLookupUnitRate(IReadOnlyList<RateBand> rates, decimal volumeM3, out decimal unitRateP, out string? error)
     {
         unitRateP = 0m;
@@ -55,29 +64,91 @@ public static class PackagingFeeHelper
         return false;
     }
 
+    /// <summary>个位截断为 0（向下取到十位），如 702→700。</summary>
+    public static decimal TruncateOnes(decimal fee) =>
+        Math.Floor(fee / 10m) * 10m;
+
+    /// <summary>基准价 ×1.14×1.03 后四舍五入到元，再抹个位。</summary>
+    public static decimal ApplyFactorsAndTruncate(decimal baseJg)
+    {
+        var rounded = Math.Round(baseJg * TaxFactor * ExtraFactor, 0, MidpointRounding.AwayFromZero);
+        return TruncateOnes(rounded);
+    }
+
     /// <summary>
-    /// fee = Round( Round(x*p) * 1.14 * 1.03 )，中间与最终均取整（四舍五入，AwayFromZero）。
+    /// 优先标准尺寸固定总价；否则国内查体积档 / 出口用 exportJg，再 ×系数并抹零。
     /// </summary>
     public static bool TryComputeFee(
         string? spec,
-        IReadOnlyList<RateBand> rates,
+        string housingType,
+        string packMode,
+        IReadOnlyList<StdPackRow> stdRows,
+        IReadOnlyList<RateBand> volumeRates,
+        decimal? exportFixedJg,
         out decimal fee,
-        out decimal volumeM3,
-        out decimal unitRateP,
+        out bool usedStdFixed,
         out string? error)
     {
         fee = 0m;
-        volumeM3 = 0m;
-        unitRateP = 0m;
-        if (!TryComputePaddedVolumeM3(spec, out volumeM3, out error))
+        usedStdFixed = false;
+        error = null;
+
+        var type = (housingType ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(type))
+            type = HousingTypeFbt;
+
+        var mode = (packMode ?? string.Empty).Trim();
+        if (!string.Equals(mode, PackModeExport, StringComparison.OrdinalIgnoreCase))
+            mode = PackModeDomestic;
+
+        var normalized = HousingDimensionHelper.TryNormalize(spec);
+        if (normalized == null)
+        {
+            error = "规格须为高*宽*深三段数字";
             return false;
-        if (!TryLookupUnitRate(rates, volumeM3, out unitRateP, out error))
+        }
+
+        // 1) 标准尺寸固定总价（录入已抹零，直接用）
+        foreach (var row in stdRows)
+        {
+            if (!string.Equals(row.HousingType.Trim(), type, StringComparison.OrdinalIgnoreCase))
+                continue;
+            var rowSpec = HousingDimensionHelper.TryNormalize(row.Spec) ?? (row.Spec ?? string.Empty).Trim();
+            if (!string.Equals(rowSpec, normalized, StringComparison.Ordinal))
+                continue;
+
+            decimal? fixedPack = string.Equals(mode, PackModeExport, StringComparison.OrdinalIgnoreCase)
+                ? row.PackExport
+                : row.PackDomestic;
+            if (fixedPack is null)
+                break; // 该模式无固定价 → 公式
+
+            fee = fixedPack.Value;
+            usedStdFixed = true;
+            return true;
+        }
+
+        // 2) 公式
+        if (string.Equals(mode, PackModeExport, StringComparison.OrdinalIgnoreCase))
+        {
+            if (exportFixedJg is null)
+            {
+                error = "出口包装费率（XH=15）未配置";
+                return false;
+            }
+
+            fee = ApplyFactorsAndTruncate(exportFixedJg.Value);
+            return true;
+        }
+
+        // 国内：Round(x*p) ×1.14×1.03 → 抹个位
+        if (!TryComputePaddedVolumeM3(normalized, out var volumeM3, out error))
+            return false;
+        if (!TryLookupUnitRate(volumeRates, volumeM3, out var unitRateP, out error))
             return false;
 
-        var raw = volumeM3 * unitRateP;
-        var rounded = Math.Round(raw, 0, MidpointRounding.AwayFromZero);
-        // 乘系数后小数部分四舍五入到元
-        fee = Math.Round(rounded * TaxFactor * ExtraFactor, 0, MidpointRounding.AwayFromZero);
+        var mid = Math.Round(volumeM3 * unitRateP, 0, MidpointRounding.AwayFromZero);
+        fee = TruncateOnes(Math.Round(mid * TaxFactor * ExtraFactor, 0, MidpointRounding.AwayFromZero));
         return true;
     }
 }

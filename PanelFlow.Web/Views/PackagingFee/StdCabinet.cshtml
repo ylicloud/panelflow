@@ -1,0 +1,63 @@
+@model List<PanelFlow.Infrastructure.Entities.BjdStdCabinetPriceItem>
+@{
+    ViewData["Title"] = "壳体标准尺寸";
+    var stdTableMissing = ViewBag.StdTableMissing as bool? == true;
+}
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h5 class="fw-bold mb-0"><i class="bi bi-rulers me-2"></i>壳体标准尺寸</h5>
+    <span class="small text-muted">表 BJD_STD_CABINET_PRICE，共 @Model.Count 条</span>
+</div>
+
+@if (stdTableMissing)
+{
+    <div class="alert alert-warning small">
+        无法读取 <code>BJD_STD_CABINET_PRICE</code>。请先在目标库执行
+        <code>Docs/create-bjd-std-cabinet-price.sql</code> 建表并灌入种子数据。
+    </div>
+}
+
+<div class="oa-card p-0 mb-3">
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0 oa-table">
+            <thead>
+            <tr>
+                <th style="width: 60px;">序号</th>
+                <th>壳体类型</th>
+                <th>高*宽*深</th>
+                <th class="text-end">壳体价格</th>
+                <th class="text-end">国内包装费</th>
+                <th class="text-end">出口包装费</th>
+            </tr>
+            </thead>
+            <tbody>
+            @if (Model.Count == 0)
+            {
+                <tr>
+                    <td colspan="6" class="text-center text-muted py-4">暂无数据</td>
+                </tr>
+            }
+            else
+            {
+                foreach (var item in Model)
+                {
+                    <tr>
+                        <td>@item.Id</td>
+                        <td>@item.HousingType</td>
+                        <td><code>@item.Spec</code></td>
+                        <td class="text-end">@(item.HousingPrice?.ToString("0.##") ?? "—")</td>
+                        <td class="text-end">@(item.PackDomestic?.ToString("0.##") ?? "—")</td>
+                        <td class="text-end">@(item.PackExport?.ToString("0.##") ?? "—")</td>
+                    </tr>
+                }
+            }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<p class="small text-muted mb-0">
+    填价「计算包装费用」时：所选壳体类型 + 规格与本表一致，则直接使用对应国内/出口包装总价（不再按体积公式）。
+    本表数据用 SQL 维护（<code>Docs/create-bjd-std-cabinet-price.sql</code>）。体积档费率见
+    <a href="@Url.Action("Index")">包装费</a>。
+</p>

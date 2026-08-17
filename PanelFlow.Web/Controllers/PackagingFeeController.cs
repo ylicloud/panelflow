@@ -7,7 +7,7 @@ using PanelFlow.Web.Filters;
 
 namespace PanelFlow.Web.Controllers;
 
-/// <summary>包装费费率库（BJD_BZB_NEW）维护。</summary>
+/// <summary>包装费费率库（BJD_BZB_NEW）与标准尺寸固定价维护。</summary>
 [RoleAuthorize(RoleNames.Admin, RoleNames.Quoter, RoleNames.ProductionManager)]
 public class PackagingFeeController : Controller
 {
@@ -24,20 +24,43 @@ public class PackagingFeeController : Controller
         ViewData["Title"] = "包装费";
         ViewData["BreadcrumbTitle"] = "包装费";
 
-        List<BjdBzbNewItem> items;
+        var vm = new PackagingFeeListViewModel();
         try
         {
-            items = await _db.BjdBzbNewItems.AsNoTracking()
+            vm.Items = await _db.BjdBzbNewItems.AsNoTracking()
                 .OrderBy(x => x.XH)
                 .ToListAsync();
         }
         catch (Exception)
         {
-            items = [];
+            vm.Items = [];
             ViewBag.TableMissing = true;
         }
 
-        return View(new PackagingFeeListViewModel { Items = items });
+        return View(vm);
+    }
+
+    [HttpGet]
+    public async Task<IActionResult> StdCabinet()
+    {
+        ViewData["Title"] = "壳体标准尺寸";
+        ViewData["BreadcrumbTitle"] = "壳体标准尺寸";
+        ViewData["HelpDoc"] = "09-master-data";
+
+        var items = new List<BjdStdCabinetPriceItem>();
+        try
+        {
+            items = await _db.BjdStdCabinetPriceItems.AsNoTracking()
+                .OrderBy(x => x.HousingType)
+                .ThenBy(x => x.Spec)
+                .ToListAsync();
+        }
+        catch (Exception)
+        {
+            ViewBag.StdTableMissing = true;
+        }
+
+        return View(items);
     }
 
     [HttpPost]

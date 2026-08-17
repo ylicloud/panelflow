@@ -68,6 +68,8 @@
     let findHits = [];
     let findIndex = -1;
     let replacePreviewOk = false;
+    /** 最近一次表格选区（点工具栏按钮时 HOT 可能已清空 getSelected） */
+    let lastSelectedRanges = null;
 
     const setMessage = (text, isError) => {
         if (!infoBarEl) return;
@@ -269,6 +271,7 @@
         setSelectedTree();
         const data = buildTableRows(result.rows || []);
         hot.loadData(data);
+        lastSelectedRanges = null;
         hot.updateSettings({ height: calcAmountHeight() });
         clearFindHits();
         setMessage(
@@ -591,7 +594,8 @@
     /** 从 Handsontable 选区收集汇总数据行（排除合计行）。 */
     const collectSelectedGroupRows = () => {
         if (!hot) return [];
-        const ranges = hot.getSelected() || [];
+        // 优先当前选区；点工具栏后可能已清空，回退到记忆的选区
+        const ranges = hot.getSelected() || lastSelectedRanges || [];
         const rowSet = new Set();
         ranges.forEach((range) => {
             if (!range || range.length < 3) return;
@@ -618,7 +622,7 @@
         }
         const items = collectSelectedGroupRows();
         if (items.length === 0) {
-            setMessage("请先在表格中选中要标记的行（可多选）。", true);
+            setMessage("请先在表格中选中要标记的行：单击单元格或拖选；点「序号」可选整行；Ctrl+单击可加选。", true);
             return;
         }
         const token = getAntiForgeryToken();
@@ -913,11 +917,15 @@
         stretchH: "all",
         height: calcAmountHeight(),
         manualColumnResize: true,
+        // 点工具栏时不要清掉选区，否则「客户提供」取不到行
+        outsideClickDeselects: false,
+        selectionMode: "multiple",
         cells(row, col) {
             const total = isTotalRow(row);
             const editable = !globalReadOnly && !total && (col === COL.FDDS || col === COL.BJ);
             const classes = [];
             if (total) classes.push("htCenter", "fw-semibold");
+            if (!total && col === COL.SEQ) classes.push("htCenter");
             if (!total && col === COL.REF && row < groupMeta.length && groupMeta[row]?.ref) {
                 classes.push("ht-ref-price-cell");
             }
@@ -931,8 +939,31 @@
             if (col === COL.REF) TH.classList.add("ht-ref-price-header");
             if (col === COL.AMOUNT) TH.classList.add("ht-amount-header");
         },
+        afterSelectionEnd() {
+            lastSelectedRanges = hot.getSelected();
+        },
         afterOnCellMouseDown(event, coords) {
-            if (coords.row < 0 || coords.col !== COL.REF || isTotalRow(coords.row)) return;
+            if (coords.row < 0 || isTotalRow(coords.row)) return;
+            // 点「序号」选中整行，便于批量「客户提供」
+            if (coords.col === COL.SEQ && !globalReadOnly) {
+                const ctrl = event.ctrlKey || event.metaKey;
+                const lastCol = HEADERS.length - 1;
+                if (ctrl && typeof hot.selectCells === "function") {
+                    const existing = (hot.getSelected() || []).map((r) => [
+                        Math.min(r[0], r[2]),
+                        0,
+                        Math.max(r[0], r[2]),
+                        lastCol
+                    ]);
+                    existing.push([coords.row, 0, coords.row, lastCol]);
+                    hot.selectCells(existing);
+                } else if (typeof hot.selectRows === "function") {
+                    hot.selectRows(coords.row);
+                }
+                lastSelectedRanges = hot.getSelected();
+                return;
+            }
+            if (coords.col !== COL.REF) return;
             const meta = groupMeta[coords.row];
             if (!meta) return;
             hideRefTooltip();
@@ -1032,6 +1063,10 @@
     findPrevBtn?.addEventListener("click", () => jumpToFind(findIndex - 1));
     findNextBtn?.addEventListener("click", () => jumpToFind(findIndex + 1));
     replaceBtn?.addEventListener("click", openReplaceModal);
+    // mousedown 时阻止默认，避免按钮抢焦点导致 HOT 清选区
+    customerProvidedBtn?.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+    });
     customerProvidedBtn?.addEventListener("click", () => {
         runToggleCustomerProvided().catch((e) => setMessage(e.message || "标记失败", true));
     });

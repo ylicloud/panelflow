@@ -6,7 +6,7 @@
 
 <div class="d-flex justify-content-between align-items-center mb-3">
     <h5 class="fw-bold mb-0"><i class="bi bi-box-seam me-2"></i>包装费费率</h5>
-    <span class="small text-muted">表 BJD_BZB_NEW，共 @Model.Items.Count 条</span>
+    <a href="@Url.Action("StdCabinet")" class="small">壳体标准尺寸</a>
 </div>
 
 @if (TempData["SuccessMessage"] != null)
@@ -24,15 +24,16 @@
     </div>
 }
 
+<h6 class="fw-semibold mt-2 mb-2">体积费率表 <span class="small text-muted fw-normal">BJD_BZB_NEW（@Model.Items.Count 条）</span></h6>
+
 @if (tableMissing)
 {
     <div class="alert alert-warning small">
-        无法读取 <code>BJD_BZB_NEW</code>。请先在目标库执行
-        <code>Docs/create-bjd-bzb-new.sql</code> 建表并灌入种子数据。
+        无法读取 <code>BJD_BZB_NEW</code>。请执行 <code>Docs/create-bjd-bzb-new.sql</code>。
     </div>
 }
 
-<div class="oa-card p-0">
+<div class="oa-card p-0 mb-4">
     <div class="table-responsive">
         <table class="table table-hover align-middle mb-0 oa-table">
             <thead>
@@ -60,8 +61,8 @@
                     var remark = item.XH switch
                     {
                         14 => "2.7 以上",
-                        15 => "出口包装（固定费/柜）",
-                        16 => "出口包装不出口",
+                        15 => "出口包装基准 JG（×1.14×1.03 后抹零）",
+                        16 => "出口包装不出口（暂未使用）",
                         _ when item.ZD.HasValue && item.ZG.HasValue => $"{item.ZD:0.##} – {item.ZG:0.##} m³",
                         _ => "—"
                     };
@@ -98,7 +99,7 @@
     </div>
 </div>
 
-<p class="small text-muted mt-3 mb-0">
-    FillPrice「计算包装费用」仅使用有 ZD/ZG 的体积档；序号 15/16 为固定费展示，当前算费不套用。
-    公式：体积 x=(H+300)×(W+200)×(D+200)/10⁹，费用 = Round( Round(x×p)×1.14×1.03 )（最终金额小数四舍五入到元）。
+<p class="small text-muted mb-0">
+    未命中标准尺寸时，国内按本表体积档、出口用序号 15 的 JG，再 ×1.14×1.03 并抹个位。
+    标准尺寸固定价见菜单「壳体标准尺寸」。
 </p>

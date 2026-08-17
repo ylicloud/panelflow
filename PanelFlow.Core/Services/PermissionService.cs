@@ -119,6 +119,8 @@ public class PermissionService : IPermissionService
                                 AllowedRoles = [.. priceHistoryRoles] },
                             new() { Title = "包装费", Icon = "bi-box-seam", Url = "/PackagingFee/Index",
                                 AllowedRoles = [.. quoterRoles] },
+                            new() { Title = "壳体标准尺寸", Icon = "bi-rulers", Url = "/PackagingFee/StdCabinet",
+                                AllowedRoles = [.. quoterRoles] },
                         ]
                     },
                 ]

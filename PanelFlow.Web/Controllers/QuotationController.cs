@@ -1354,7 +1354,7 @@ VALUES
     }
 
     /// <summary>
-    /// 按包装行规格计算包装费（垫尺寸体积查 BJD_BZB_NEW），仅填充单价为 0 的行。
+    /// 按包装行规格计算包装费：标准尺寸固定总价优先，否则公式×系数后抹个位；仅填充单价为 0 的行。
     /// </summary>
     [HttpPost]
     [ValidateAntiForgeryToken]
@@ -1363,6 +1363,19 @@ VALUES
         var quotationNo = (request?.QuotationNo ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(quotationNo))
             return BadRequest(new { success = false, message = "报价单编号不能为空" });
+
+        var housingType = string.IsNullOrWhiteSpace(request?.HousingType)
+            ? PackagingFeeHelper.HousingTypeFbt
+            : request!.HousingType.Trim();
+        var packMode = string.Equals(request?.PackMode, PackagingFeeHelper.PackModeExport, StringComparison.OrdinalIgnoreCase)
+            ? PackagingFeeHelper.PackModeExport
+            : PackagingFeeHelper.PackModeDomestic;
+
+        if (!string.Equals(housingType, PackagingFeeHelper.HousingTypeFbt, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(housingType, PackagingFeeHelper.HousingTypeRittalLike, StringComparison.OrdinalIgnoreCase))
+        {
+            return BadRequest(new { success = false, message = "壳体类型须为 FBT柜 或 仿威图柜" });
+        }
 
         var loginUser = HttpContext.Session.GetLoginUser();
         if (loginUser == null)
@@ -1384,6 +1397,8 @@ VALUES
         const int packagingXlx = 15;
 
         List<PackagingFeeHelper.RateBand> rates;
+        decimal? exportFixedJg = null;
+        List<PackagingFeeHelper.StdPackRow> stdRows;
         try
         {
             var rateRows = await _db.BjdBzbNewItems.AsNoTracking()
@@ -1393,19 +1408,31 @@ VALUES
                 .Where(x => x.ZD.HasValue && x.ZG.HasValue && x.JG.HasValue)
                 .Select(x => new PackagingFeeHelper.RateBand(x.ZD!.Value, x.ZG!.Value, x.JG!.Value))
                 .ToList();
+            exportFixedJg = rateRows.FirstOrDefault(x => x.XH == 15 && x.JG.HasValue)?.JG;
+
+            var stdDb = await _db.BjdStdCabinetPriceItems.AsNoTracking().ToListAsync();
+            stdRows = stdDb
+                .Select(x => new PackagingFeeHelper.StdPackRow(
+                    (x.HousingType ?? string.Empty).Trim(),
+                    (x.Spec ?? string.Empty).Trim(),
+                    x.PackDomestic,
+                    x.PackExport))
+                .ToList();
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "读取 BJD_BZB_NEW 失败");
+            _logger.LogError(ex, "读取包装费率/标准尺寸表失败");
             return BadRequest(new
             {
                 success = false,
-                message = "无法读取包装费率表 BJD_BZB_NEW，请先执行 Docs/create-bjd-bzb-new.sql"
+                message = "无法读取包装费率表，请先执行 Docs/create-bjd-bzb-new.sql 与 Docs/create-bjd-std-cabinet-price.sql"
             });
         }
 
-        if (rates.Count == 0)
+        if (rates.Count == 0 && packMode == PackagingFeeHelper.PackModeDomestic)
             return BadRequest(new { success = false, message = "包装费率表为空，请先维护基础数据「包装费」" });
+        if (packMode == PackagingFeeHelper.PackModeExport && exportFixedJg is null)
+            return BadRequest(new { success = false, message = "出口包装费率（BJD_BZB_NEW XH=15）未配置" });
 
         var packagingRows = await _db.BjbItems
             .AsNoTracking()
@@ -1423,6 +1450,7 @@ VALUES
         var total = leafRows.Count;
         var zeroRows = leafRows.Where(x => x.BjDj == 0m).ToList();
         var updated = 0;
+        var stdHit = 0;
         var skippedAlreadyPriced = leafRows.Count - zeroRows.Count;
         var skippedErrors = new List<string>();
 
@@ -1431,12 +1459,16 @@ VALUES
         {
             foreach (var row in zeroRows)
             {
-                if (!PackagingFeeHelper.TryComputeFee(row.Spec, rates, out var fee, out _, out _, out var err))
+                if (!PackagingFeeHelper.TryComputeFee(
+                        row.Spec, housingType, packMode, stdRows, rates, exportFixedJg,
+                        out var fee, out var usedStd, out var err))
                 {
                     var cab = row.Code.Length >= 4 ? row.Code[..4] : row.Code;
                     skippedErrors.Add($"{cab}：{err}");
                     continue;
                 }
+
+                if (usedStd) stdHit++;
 
                 var dj = fee * (1 + row.FloatRate / 100m);
                 var affected = await _db.Database.ExecuteSqlInterpolatedAsync($@"
@@ -1463,7 +1495,12 @@ WHERE fabh = {quotationNo}
         }
 
         var skipCalc = skippedErrors.Count;
-        var parts = new List<string> { $"已填充 {updated} 条" };
+        var modeLabel = packMode == PackagingFeeHelper.PackModeExport ? "出口包装" : "国内包装";
+        var parts = new List<string>
+        {
+            $"{housingType}/{modeLabel}",
+            $"已填充 {updated} 条（其中标准尺寸 {stdHit} 条）"
+        };
         if (skippedAlreadyPriced > 0) parts.Add($"跳过已有单价 {skippedAlreadyPriced} 条");
         if (skipCalc > 0) parts.Add($"无法计算 {skipCalc} 条");
         if (total == 0) parts = ["当前报价单无包装行"];
@@ -1477,9 +1514,12 @@ WHERE fabh = {quotationNo}
         {
             success = true,
             updated,
+            stdHit,
             skippedAlreadyPriced,
             skippedErrors = skipCalc,
             total,
+            housingType,
+            packMode,
             message = string.Join("；", parts) + detail
         });
     }
@@ -2315,7 +2355,7 @@ WHERE fabh = {quotationNo}
     }
 
     /// <summary>
-    /// 汇总视图：对选中分组切换型号前缀「[客]」（客户提供 / 采购可忽略）。
+    /// 汇总视图：对选中分组切换型号前缀「(客)」（客户提供 / 采购可忽略；圆括号不进指纹）。
     /// 已有前缀则去掉，否则加到最前面；按 (名称, 当前型号) 匹配本单 L3 并重算 x_wzdh。
     /// </summary>
     [HttpPost]
@@ -2329,7 +2369,7 @@ WHERE fabh = {quotationNo}
         if (request?.Items == null || request.Items.Count == 0)
             return BadRequest(new { success = false, message = "请先选中要标记的行" });
 
-        // 去重：(name, spec)；加前缀超长时 Limit 保留「[客]」、截断型号末尾
+        // 去重：(name, spec)；加前缀超长时 Limit 保留「(客)」、截断型号末尾
         var unique = new List<(string Name, string Spec, string NewSpec, bool Truncated)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in request.Items)
@@ -2345,6 +2385,7 @@ WHERE fabh = {quotationNo}
             if (string.Equals(limited, spec, StringComparison.Ordinal))
                 continue;
 
+            // 加标时若截断过头导致正式前缀不完整，仍尽量保留已截断结果（极少见）
             var truncated = !string.Equals(limited, toggled, StringComparison.Ordinal);
             unique.Add((name, spec, limited, truncated));
         }
@@ -6093,6 +6134,12 @@ public class SyncHousingSpecRequest
 public class CalculatePackagingFeeRequest
 {
     public string QuotationNo { get; set; } = string.Empty;
+
+    /// <summary>FBT柜 / 仿威图柜</summary>
+    public string? HousingType { get; set; }
+
+    /// <summary>domestic / export</summary>
+    public string? PackMode { get; set; }
 }
 
 public class LeafItemUpdateRow

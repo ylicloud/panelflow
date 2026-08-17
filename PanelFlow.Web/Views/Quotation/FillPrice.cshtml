@@ -578,9 +578,11 @@ else
                             <i class="bi bi-lightning-charge me-1"></i>引用历史壳体价格
                         </button>
                         <button id="calc-packaging-fee-btn" type="button" class="btn btn-sm btn-outline-success d-none"
-                                title="按规格(H+300)*(W+200)*(D+200) 查包装费率表，仅填充单价为 0 的行"
+                                title="选择壳体类型与包装类型后计算；标准尺寸优先；仅填充单价为 0 的行"
                                 data-calc-url="@Url.Action("CalculatePackagingFee", "Quotation")"
-                                data-quotation-no="@Model.QuotationNo">
+                                data-quotation-no="@Model.QuotationNo"
+                                data-bs-toggle="modal"
+                                data-bs-target="#calc-packaging-fee-modal">
                             <i class="bi bi-calculator me-1"></i>计算包装费用
                         </button>
                     }
@@ -626,7 +628,7 @@ else
                             <i class="bi bi-pencil-square me-1"></i>替换型号
                         </button>
                         <button id="summary-customer-provided-btn" type="button" class="btn btn-sm btn-outline-secondary"
-                                title="在选中行的型号前切换「[客]」标记（客户提供，采购可忽略）">
+                                title="在选中行的型号前切换「(客)」标记（客户提供，采购可忽略；不影响指纹/参考价）">
                             <i class="bi bi-person-badge me-1"></i>客户提供
                         </button>
                     }
@@ -720,7 +722,7 @@ else
                     @Html.AntiForgeryToken()
                 </form>
                 <div class="small text-muted mt-2 flex-shrink-0">
-                    <i class="bi bi-info-circle me-1"></i>可改「点数」「报价」；型号请用「替换型号」。选中行后可点「客户提供」切换型号前缀「[客]」（采购可忽略）。悬浮/单击「参考价格」可查看历史趋势。写回前将确认影响范围（仅本报价单）。
+                    <i class="bi bi-info-circle me-1"></i>可改「点数」「报价」；型号请用「替换型号」。选中行后可点「客户提供」切换型号前缀「(客)」（单击/拖选单元格，或点「序号」选整行；Ctrl 加选；圆括号不进指纹）。悬浮/单击「参考价格」可查看历史趋势。
                 </div>
             }
         </div>
@@ -865,6 +867,53 @@ else
         <span class="ms-2 text-muted">提示：点击任意一条可跳转到对应控制柜</span>
     </div>
 </div>
+
+@if (Model.CanEdit && !isReadOnly)
+{
+    <div class="modal fade" id="calc-packaging-fee-modal" tabindex="-1" aria-labelledby="calc-packaging-fee-modal-label" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header py-2">
+                    <h5 class="modal-title fs-6" id="calc-packaging-fee-modal-label">
+                        <i class="bi bi-calculator me-1"></i>计算包装费用
+                    </h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted mb-3">仅填充单价为 0 的包装行；已有人工价不改。标准尺寸命中则直接用表中总价。</p>
+                    <div class="mb-3">
+                        <div class="fw-semibold small mb-2">壳体类型</div>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="pkg-housing-type" id="pkg-housing-fbt" value="FBT柜" checked>
+                            <label class="form-check-label" for="pkg-housing-fbt">FBT柜（默认）</label>
+                        </div>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="pkg-housing-type" id="pkg-housing-rittal" value="仿威图柜">
+                            <label class="form-check-label" for="pkg-housing-rittal">仿威图柜</label>
+                        </div>
+                    </div>
+                    <div class="mb-1">
+                        <div class="fw-semibold small mb-2">包装类型</div>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="pkg-pack-mode" id="pkg-mode-domestic" value="domestic" checked>
+                            <label class="form-check-label" for="pkg-mode-domestic">国内包装（默认）</label>
+                        </div>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="pkg-pack-mode" id="pkg-mode-export" value="export">
+                            <label class="form-check-label" for="pkg-mode-export">出口包装</label>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer py-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+                    <button type="button" class="btn btn-sm btn-success" id="calc-packaging-fee-confirm">
+                        <i class="bi bi-check2 me-1"></i>开始计算
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
 
 @section Scripts {
     <script src="~/lib/handsontable/handsontable.full.min.js"></script>

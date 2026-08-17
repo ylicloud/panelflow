@@ -31,6 +31,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<BjhzbCategoryItem> BjhzbCategoryItems { get; set; }
     public DbSet<BjdBzbItem> BjdBzbItems { get; set; }
     public DbSet<BjdBzbNewItem> BjdBzbNewItems { get; set; }
+    public DbSet<BjdStdCabinetPriceItem> BjdStdCabinetPriceItems { get; set; }
     public DbSet<BjdWybItem> BjdWybItems { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -432,6 +433,18 @@ public class ApplicationDbContext : DbContext
             entity.Property(e => e.ZD).HasColumnName("ZD").HasColumnType("decimal(18,4)");
             entity.Property(e => e.ZG).HasColumnName("ZG").HasColumnType("decimal(18,4)");
             entity.Property(e => e.JG).HasColumnName("JG").HasColumnType("decimal(18,2)");
+        });
+
+        modelBuilder.Entity<BjdStdCabinetPriceItem>(entity =>
+        {
+            entity.ToTable("BJD_STD_CABINET_PRICE");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.HousingType).HasColumnName("housing_type").HasColumnType("nvarchar(50)").IsRequired();
+            entity.Property(e => e.Spec).HasColumnName("x_ggxh").HasColumnType("nvarchar(50)").IsRequired();
+            entity.Property(e => e.HousingPrice).HasColumnName("housing_price").HasColumnType("decimal(18,2)");
+            entity.Property(e => e.PackDomestic).HasColumnName("pack_domestic").HasColumnType("decimal(18,2)");
+            entity.Property(e => e.PackExport).HasColumnName("pack_export").HasColumnType("decimal(18,2)");
         });
 
         modelBuilder.Entity<BjdWybItem>(entity =>

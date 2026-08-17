@@ -3921,9 +3921,12 @@
         });
     }
 
-    // ── 计算包装费用（仅单价为 0）──
+    // ── 计算包装费用（弹窗选项 → 仅单价为 0）──
     if (calcPackagingFeeBtn) {
-        calcPackagingFeeBtn.addEventListener("click", async () => {
+        const calcPackagingConfirmBtn = document.getElementById("calc-packaging-fee-confirm");
+        const calcPackagingModalEl = document.getElementById("calc-packaging-fee-modal");
+
+        const runCalculatePackagingFee = async () => {
             const calcUrl = (calcPackagingFeeBtn.dataset.calcUrl || "").trim();
             const quotationNo = (calcPackagingFeeBtn.dataset.quotationNo
                 || hotAttrContainer?.dataset.quotationNo
@@ -3937,14 +3940,12 @@
                 setMessage("请先在属性视图中打开「包装」", true);
                 return;
             }
-            if (!confirm(
-                "将按规格 (H+300)×(W+200)×(D+200) 查包装费率表计算费用，\n"
-                + "仅填充单价为 0 的行。是否继续？"
-            )) {
-                return;
-            }
+
+            const housingType = document.querySelector('input[name="pkg-housing-type"]:checked')?.value || "FBT柜";
+            const packMode = document.querySelector('input[name="pkg-pack-mode"]:checked')?.value || "domestic";
 
             calcPackagingFeeBtn.disabled = true;
+            if (calcPackagingConfirmBtn) calcPackagingConfirmBtn.disabled = true;
             setMessage("正在计算包装费用…", false);
             try {
                 clearTimeout(attrSaveTimer);
@@ -3957,11 +3958,15 @@
                         "Content-Type": "application/json",
                         ...(token ? { RequestVerificationToken: token } : {})
                     },
-                    body: JSON.stringify({ quotationNo })
+                    body: JSON.stringify({ quotationNo, housingType, packMode })
                 });
                 const payload = await response.json().catch(() => ({}));
                 if (!response.ok || payload.success === false) {
                     throw new Error(payload.message || "计算包装费用失败");
+                }
+                if (calcPackagingModalEl && window.bootstrap?.Modal) {
+                    const inst = bootstrap.Modal.getInstance(calcPackagingModalEl);
+                    inst?.hide();
                 }
                 setMessage(payload.message || "包装费用计算完成", false);
                 await loadAttributeItems(15, "包装");
@@ -3969,8 +3974,24 @@
                 setMessage(error instanceof Error ? error.message : "计算包装费用失败", true);
             } finally {
                 calcPackagingFeeBtn.disabled = false;
+                if (calcPackagingConfirmBtn) calcPackagingConfirmBtn.disabled = false;
+            }
+        };
+
+        // 打开弹窗前校验当前视图
+        calcPackagingFeeBtn.addEventListener("click", (e) => {
+            if (!isPackagingAttrView() || !hotAttr) {
+                e.preventDefault();
+                e.stopPropagation();
+                setMessage("请先在属性视图中打开「包装」", true);
             }
         });
+
+        if (calcPackagingConfirmBtn) {
+            calcPackagingConfirmBtn.addEventListener("click", () => {
+                void runCalculatePackagingFee();
+            });
+        }
     }
 
     // 信息栏点击：复制最近一次壳体估价

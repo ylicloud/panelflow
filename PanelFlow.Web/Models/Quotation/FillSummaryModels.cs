@@ -33,7 +33,7 @@ public sealed class ReplaceFillSummarySpecRequest
     public bool EmptyNameOnly { get; set; }
 }
 
-/// <summary>汇总视图：对选中分组切换型号前缀「[客]」（客户提供）。</summary>
+/// <summary>汇总视图：对选中分组切换型号前缀「(客)」（客户提供）。</summary>
 public sealed class ToggleCustomerProvidedSpecRequest
 {
     [Required]
