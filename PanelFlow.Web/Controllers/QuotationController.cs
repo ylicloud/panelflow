@@ -2315,6 +2315,108 @@ WHERE fabh = {quotationNo}
     }
 
     /// <summary>
+    /// 汇总视图：对选中分组切换型号前缀「[客]」（客户提供 / 采购可忽略）。
+    /// 已有前缀则去掉，否则加到最前面；按 (名称, 当前型号) 匹配本单 L3 并重算 x_wzdh。
+    /// </summary>
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> ToggleCustomerProvidedSpec(string id, [FromBody] ToggleCustomerProvidedSpecRequest? request)
+    {
+        var quotationNo = (id ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(quotationNo))
+            return BadRequest(new { success = false, message = "报价单编号不能为空" });
+
+        if (request?.Items == null || request.Items.Count == 0)
+            return BadRequest(new { success = false, message = "请先选中要标记的行" });
+
+        // 去重：(name, spec)；加前缀超长时 Limit 保留「[客]」、截断型号末尾
+        var unique = new List<(string Name, string Spec, string NewSpec, bool Truncated)>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in request.Items)
+        {
+            var name = (item.Name ?? string.Empty).Trim();
+            var spec = (item.Spec ?? string.Empty).Trim();
+            var key = name + "\u001F" + spec;
+            if (!seen.Add(key))
+                continue;
+
+            var toggled = CustomerProvidedSpecMarker.Toggle(spec);
+            var limited = BjbImportFieldLimits.Limit(toggled, BjbImportFieldLimits.XGgxh);
+            if (string.Equals(limited, spec, StringComparison.Ordinal))
+                continue;
+
+            var truncated = !string.Equals(limited, toggled, StringComparison.Ordinal);
+            unique.Add((name, spec, limited, truncated));
+        }
+
+        if (unique.Count == 0)
+            return Ok(new { success = true, updatedRows = 0, cabinets = Array.Empty<string>(), message = "无需变更" });
+
+        await using var tx = await _db.Database.BeginTransactionAsync();
+        try
+        {
+            var affected = 0;
+            var allCabinets = new HashSet<string>(StringComparer.Ordinal);
+            var added = 0;
+            var removed = 0;
+            var truncatedGroups = 0;
+
+            foreach (var (name, spec, newSpec, truncated) in unique)
+            {
+                var matches = await FindFillSummaryNameSpecRowsAsync(quotationNo, name, spec);
+                if (matches.Count == 0)
+                    continue;
+
+                var newWzdh = BjbImportFieldLimits.Limit(
+                    SpecNormalizer.Normalize(newSpec), BjbImportFieldLimits.XWzdh);
+
+                foreach (var row in matches)
+                {
+                    affected += await _db.Database.ExecuteSqlInterpolatedAsync($@"
+UPDATE BJB
+SET x_ggxh = {newSpec},
+    x_wzdh = {newWzdh}
+WHERE fabh = {quotationNo}
+  AND LTRIM(RTRIM(x_bm)) = {row.Code}");
+                    allCabinets.Add(row.CabName);
+                }
+
+                if (CustomerProvidedSpecMarker.HasPrefix(newSpec))
+                    added++;
+                else
+                    removed++;
+                if (truncated)
+                    truncatedGroups++;
+            }
+
+            await tx.CommitAsync();
+
+            var cabinets = allCabinets.OrderBy(x => x, StringComparer.Ordinal).ToList();
+            var truncNote = truncatedGroups > 0
+                ? $"；其中 {truncatedGroups} 组因超出规格长度已截断末尾（客户提供件可接受）"
+                : string.Empty;
+            return Ok(new
+            {
+                success = true,
+                updatedRows = affected,
+                groupCount = unique.Count,
+                markedGroups = added,
+                unmarkedGroups = removed,
+                truncatedGroups,
+                cabinetCount = cabinets.Count,
+                cabinets,
+                message = $"已切换「{CustomerProvidedSpecMarker.Prefix}」标记：加标 {added} 组 / 去标 {removed} 组，共 {affected} 条（{cabinets.Count} 个柜）{truncNote}"
+            });
+        }
+        catch (Exception ex)
+        {
+            await tx.RollbackAsync();
+            _logger.LogError(ex, "汇总视图切换客户提供标记失败。quotationNo={QuotationNo}", quotationNo);
+            return StatusCode(500, new { success = false, message = $"标记失败：{ex.Message}" });
+        }
+    }
+
+    /// <summary>
     /// 导出单价为 0 的柜内元件（询价用）：按名称+规格汇总数量，列仅名称/规格/数量。
     /// 口径与项目元件汇总一致（12 位、中间四位 0001、排除柜/台/箱/盒简称行）。
     /// </summary>
@@ -4697,6 +4799,42 @@ WHERE fabh = {fabh}
                         && (emptyNameOnly
                             ? string.IsNullOrEmpty(x.Name)
                             : string.IsNullOrEmpty(filter) || string.Equals(x.Name, filter, StringComparison.Ordinal)))
+            .Select(x => new WzdhComponentMatch(
+                x.Code,
+                x.Code[..4],
+                cabinetNames.TryGetValue(x.Code[..4], out var cabName) ? cabName : x.Code[..4],
+                x.Name,
+                x.Spec))
+            .OrderBy(x => x.Code, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private async Task<List<WzdhComponentMatch>> FindFillSummaryNameSpecRowsAsync(
+        string quotationNo,
+        string name,
+        string spec)
+    {
+        var rows = await _db.BjbItems
+            .AsNoTracking()
+            .Where(x => x.fabh == quotationNo)
+            .Select(x => new
+            {
+                Code = (x.x_bm ?? string.Empty).Trim(),
+                Name = (x.x_mc ?? string.Empty).Trim(),
+                Spec = (x.x_ggxh ?? string.Empty).Trim(),
+                Lx = x.x_lx
+            })
+            .ToListAsync();
+
+        var cabinetNames = rows
+            .Where(x => x.Code.Length == 4 && x.Code != "0" && x.Code != "9999")
+            .GroupBy(x => x.Code)
+            .ToDictionary(g => g.Key, g => string.IsNullOrWhiteSpace(g.First().Name) ? g.Key : g.First().Name);
+
+        return rows
+            .Where(x => IsFillSummaryComponent(x.Code, x.Name, x.Lx)
+                        && string.Equals(x.Name, name, StringComparison.Ordinal)
+                        && string.Equals(x.Spec, spec, StringComparison.Ordinal))
             .Select(x => new WzdhComponentMatch(
                 x.Code,
                 x.Code[..4],

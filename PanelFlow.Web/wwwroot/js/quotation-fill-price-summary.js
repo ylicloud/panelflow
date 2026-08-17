@@ -11,6 +11,7 @@
     const applyPriceUrl = (container.dataset.applyPriceUrl || "").trim();
     const previewReplaceUrl = (container.dataset.previewReplaceUrl || "").trim();
     const replaceSpecUrl = (container.dataset.replaceSpecUrl || "").trim();
+    const toggleCustomerProvidedUrl = (container.dataset.toggleCustomerProvidedUrl || "").trim();
     const globalReadOnly = (container.dataset.readOnly || "").toLowerCase() === "true";
     const quotationNo = (container.dataset.quotationNo || "").trim();
 
@@ -34,6 +35,7 @@
     const nodeTotalEl = document.getElementById("summary-node-total");
     const findBtn = document.getElementById("summary-find-btn");
     const replaceBtn = document.getElementById("summary-replace-btn");
+    const customerProvidedBtn = document.getElementById("summary-customer-provided-btn");
     const findPanel = document.getElementById("summary-find-panel");
     const findInput = document.getElementById("summary-find-input");
     const findCountEl = document.getElementById("summary-find-count");
@@ -586,6 +588,57 @@
         await loadGroups(currentNameFilter, currentEmptyNameOnly);
     };
 
+    /** 从 Handsontable 选区收集汇总数据行（排除合计行）。 */
+    const collectSelectedGroupRows = () => {
+        if (!hot) return [];
+        const ranges = hot.getSelected() || [];
+        const rowSet = new Set();
+        ranges.forEach((range) => {
+            if (!range || range.length < 3) return;
+            const r0 = Math.min(range[0], range[2]);
+            const r1 = Math.max(range[0], range[2]);
+            for (let r = r0; r <= r1; r++) {
+                if (!isTotalRow(r) && r < groupMeta.length) rowSet.add(r);
+            }
+        });
+        return [...rowSet]
+            .sort((a, b) => a - b)
+            .map((row) => {
+                const meta = groupMeta[row];
+                if (!meta) return null;
+                return { name: meta.name ?? "", spec: meta.spec ?? "" };
+            })
+            .filter(Boolean);
+    };
+
+    const runToggleCustomerProvided = async () => {
+        if (globalReadOnly || !toggleCustomerProvidedUrl) {
+            setMessage("当前为只读，无法标记。", true);
+            return;
+        }
+        const items = collectSelectedGroupRows();
+        if (items.length === 0) {
+            setMessage("请先在表格中选中要标记的行（可多选）。", true);
+            return;
+        }
+        const token = getAntiForgeryToken();
+        const response = await fetch(toggleCustomerProvidedUrl, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                ...(token ? { RequestVerificationToken: token } : {})
+            },
+            body: JSON.stringify({ items })
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || payload.success === false) {
+            setMessage(payload.message || "标记失败", true);
+            return;
+        }
+        setMessage(payload.message || "已切换客户提供标记。", false);
+        await loadGroups(currentNameFilter, currentEmptyNameOnly);
+    };
+
     const exportZeroPrice = async () => {
         const url = (exportZeroBtn?.dataset.exportUrl || "").trim();
         if (!url) {
@@ -979,6 +1032,9 @@
     findPrevBtn?.addEventListener("click", () => jumpToFind(findIndex - 1));
     findNextBtn?.addEventListener("click", () => jumpToFind(findIndex + 1));
     replaceBtn?.addEventListener("click", openReplaceModal);
+    customerProvidedBtn?.addEventListener("click", () => {
+        runToggleCustomerProvided().catch((e) => setMessage(e.message || "标记失败", true));
+    });
     document.getElementById("summary-replace-preview-btn")?.addEventListener("click", () => {
         runReplacePreview().catch((e) => setMessage(e.message || "预览失败", true));
     });

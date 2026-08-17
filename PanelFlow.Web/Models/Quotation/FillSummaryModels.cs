@@ -32,3 +32,20 @@ public sealed class ReplaceFillSummarySpecRequest
     /// <summary>为 true 时仅匹配 x_mc 为空的元件（优先于 NameFilter）。</summary>
     public bool EmptyNameOnly { get; set; }
 }
+
+/// <summary>汇总视图：对选中分组切换型号前缀「[客]」（客户提供）。</summary>
+public sealed class ToggleCustomerProvidedSpecRequest
+{
+    [Required]
+    [MinLength(1)]
+    public List<ToggleCustomerProvidedSpecItem> Items { get; set; } = [];
+}
+
+public sealed class ToggleCustomerProvidedSpecItem
+{
+    /// <summary>元件名称 x_mc（允许空字符串）。</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>当前规格型号 x_ggxh。</summary>
+    public string Spec { get; set; } = string.Empty;
+}
