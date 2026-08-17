@@ -2,6 +2,8 @@
 
 本目录存放**可独立维护**的模块级技术需求说明，与 `../technical-logic.md`（总览与跨模块原则）搭配使用。
 
+面向报价员的操作步骤见 **[用户操作手册](../user-manual/README.md)**（`Docs/user-manual/`）。
+
 | 文件 | 内容 |
 |------|------|
 | [contract.md](contract.md) | 制造合同 `XMYLB` |

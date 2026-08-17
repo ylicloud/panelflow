@@ -1,0 +1,36 @@
+---
+description: [交付] 新功能必须同步更新在线帮助与欢迎页版本说明
+alwaysApply: true
+---
+
+# 新功能交付：帮助与版本说明
+
+面向报价员的功能变更完成后，**同一交付内**必须同步下列两项；缺一不可（纯内部重构/修编译/无用户可见行为变化可跳过，并在回复中标明）。
+
+## 1. 在线帮助（报价员操作手册）
+
+- 手册目录：`Docs/user-manual/`（经 `HelpController` 在线阅读）。
+- 按改动页面更新对应章节（见 `PanelFlow.Web/Help/HelpDocumentCatalog.cs` 路由映射），例如：
+  - 报价列表 → `03-quotation-list.md`
+  - 合并/导入 → `04-excel-merge-import.md`
+  - 结构维护 → `05-structure-maintain.md`
+  - 填价三视图 → `06-fill-price.md`
+  - 正式汇总 → `07-formal-summary.md`
+  - 合同 → `08-contract.md`
+  - 基础数据 → `09-master-data.md`
+- 写清：**入口在哪、怎么操作、注意点/禁改项**；必要时同步 `faq.md` 或 `重要须知-报价员.md`。
+- 新页面/新路由：在 `HelpDocumentCatalog` 增加映射；可用 `ViewData["HelpDoc"]` 覆盖本页说明。
+- 勿只写技术需求文档而不更新用户手册。
+
+## 2. 欢迎页与版本更新说明
+
+首页「最近更新」读取 `PanelFlow.Web/wwwroot/data/releases.json` 最新条目。
+
+- 在 `releases.json` **顶部**新增或追加本版 `items`（用户可读短句，说明业务价值）。
+- 同步 `PanelFlow.Web.csproj` 的 `<Version>` / `<InformationalVersion>`，与最新一条 `version`（及 `build` 日期后缀）保持一致。
+- 有用户可见功能时一般升次版本（如 `1.5.0` → `1.6.0`）；仅补说明且无新功能时可不升版，只改 `items`。
+
+## 交付检查（回复中确认）
+
+- [ ] 相关 `Docs/user-manual/*.md`（及必要映射）已更新
+- [ ] `releases.json` + csproj 版本已对齐

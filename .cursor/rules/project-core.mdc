@@ -34,6 +34,7 @@ PowerBuilder → C# ASP.NET MVC 重构。数据库与历史系统共用，**不�
 
 - 回复先列修改文件清单，再说明变更与业务影响；风险/未验证项须标明。
 - 涉及生命周期阶段跳转时遵守 `business-workflow.mdc` 中的约束摘要。
+- **用户可见新功能**：必须同步更新在线帮助与欢迎页版本说明（见 `feature-help-and-release.mdc`）。
 
 ## 提交前编译（强制）
 

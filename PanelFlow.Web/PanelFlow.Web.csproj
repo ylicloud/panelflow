@@ -4,7 +4,14 @@
     <InternalsVisibleTo Include="PanelFlow.Web.Tests" />
   </ItemGroup>
 
+  <!-- 发布时把报价员手册一并带上，供 HelpController 在线阅读 -->
   <ItemGroup>
+    <Content Include="..\Docs\user-manual\**\*" Link="Docs\user-manual\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Markdig" Version="0.41.3" />
     <PackageReference Include="NPOI" Version="2.8.0" />
     <PackageReference Include="SkiaSharp" Version="3.119.2" />
     <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="3.119.2" />
@@ -20,8 +27,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AcceptNPOIOSMFLicense>true</AcceptNPOIOSMFLicense>
     <!-- 发布版本：与 wwwroot/data/releases.json 最新一条 version 保持一致 -->
-    <Version>1.4.0</Version>
-    <InformationalVersion>1.4.0+20260804</InformationalVersion>
+    <Version>1.5.0</Version>
+    <InformationalVersion>1.5.0+20260813</InformationalVersion>
     <!-- NU1510：CodePages 已在共享框架中，引用仅为 Ubuntu 显式依赖，不阻止还原/运行 -->
     <NoWarn>$(NoWarn);NU1510</NoWarn>
     <!-- 本地开发用 dotnet user-secrets 存放 ConnectionStrings:DefaultConnection，勿把真实密码提交到 Git -->

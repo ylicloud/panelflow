@@ -8,6 +8,7 @@ using PanelFlow.Core.Services;
 using PanelFlow.Infrastructure.Data;
 using PanelFlow.Infrastructure.Security;
 using PanelFlow.Infrastructure.Services;
+using PanelFlow.Web.Help;
 
 // Ubuntu/Windows 上启用 GBK(936)，供 BJB char/varchar 字节长度校验使用
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -51,6 +52,7 @@ builder.Services.AddScoped<IPriceQueryService, PriceQueryService>();
 builder.Services.AddScoped<IPurchaseService, PurchaseService>();
 builder.Services.AddScoped<IQuotationSummaryService, QuotationSummaryService>();
 builder.Services.AddSingleton<IPermissionService, PermissionService>();
+builder.Services.AddSingleton<IHelpManualService, HelpManualService>();
 
 // ===== Session =====
 builder.Services.AddDistributedMemoryCache();
