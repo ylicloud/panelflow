@@ -55,8 +55,8 @@
     const saveCabinetFieldsUrl = (container.dataset.saveCabinetFieldsUrl || "").trim();
     const cabinetQuotationNo = (container.dataset.quotationNo || "").trim();
 
-    const BASE_HEADERS_8 = ["序号", "名称", "规格", "单位", "单价", "数量", "金额", "报价浮动", "厂家"];
-    const BASE_HEADERS_9 = ["序号", "名称", "规格", "单位", "单价", "参考价格", "数量", "金额", "报价浮动", "厂家"];
+    const BASE_HEADERS_8 = ["序号", "名称", "规格", "单位", "单价", "数量", "金额", "报价浮动", "厂家", "采购"];
+    const BASE_HEADERS_9 = ["序号", "名称", "规格", "单位", "单价", "参考价格", "数量", "金额", "报价浮动", "厂家", "采购"];
     const ROOT_SUMMARY_HEADERS = ["元件名称", "规格型号", "单价", "合计数量", "金额小计"];
     const ROOT_COL_PRICE = 2;
     const ROOT_COL_QTY = 3;
@@ -80,6 +80,8 @@
     let currentRowWzdh = [];
     /** 当前柜体视图中每行对应的 x_bm（12 位元件编码，用于字段自动保存） */
     let currentRowCodes = [];
+    /** 当前柜体视图中每行对应的 x_cgf：1=采购，0=客户提供（只读展示） */
+    let currentRowCgf = [];
     let cabinetFieldSaveTimer = 0;
     let cabinetFieldSaveInFlight = false;
     /** 当前柜体视图中每行对应的完整参考价格数据（含 avg/min/max/count，用于 tooltip） */
@@ -99,6 +101,10 @@
     const colQty = () => (isRefColumnMode() ? 6 : 5);
     const colPrice = () => 4;
     const colSeq = () => 0;
+    const colCgf = () => (isRefColumnMode() ? 10 : 9);
+
+    const isCustomerProvidedRow = (row) =>
+        !rootSummaryMode && cabinetViewActive && currentRowCgf[row] === 0;
 
     const editableColsForMode = () => {
         if (globalReadOnly) {
@@ -404,6 +410,7 @@
         selectedCabinetCode = "";
         cabinetViewActive = false;
         currentCabinetUnitCode = "";
+        currentRowCgf = [];
         hot.loadData([]);
         renderTreeChildren();
         setSelectedTreeNode("");
@@ -419,9 +426,10 @@
         }
         const rowCount = hot.countRows();
         const newSeq = (rowCount + 1).toString();
-        const colCount = isRefColumnMode() ? 10 : 9;
+        const colCount = isRefColumnMode() ? 11 : 10;
         const emptyRow = new Array(colCount).fill("");
         emptyRow[0] = newSeq; // 序号
+        emptyRow[colCgf()] = true;
         hot.alter("insert_row_below", rowCount, 1);
         hot.setDataAtRowProp(rowCount, 0, newSeq);
         // 使用 setDataAtCell 设置整行数据
@@ -430,6 +438,7 @@
         // 同步 currentRowWzdh / currentRowCodes（新行尚无 x_bm，字段保存会跳过）
         currentRowWzdh.push("");
         currentRowCodes.push("");
+        currentRowCgf.push(1);
         setMessage(`已在末尾新增第 ${newSeq} 行，请填写元件信息。`, false);
     };
 
@@ -465,6 +474,7 @@
             hot.alter("remove_row", r, 1);
             currentRowWzdh.splice(r, 1);
             currentRowCodes.splice(r, 1);
+            currentRowCgf.splice(r, 1);
         }
         recalcTotalAmount();
         setMessage(`已删除 ${rowsToDelete.length} 行元件数据，请点击保存以写入数据库。`, false);
@@ -886,6 +896,7 @@
             } else {
                 td.style.fontStyle = "";
             }
+            if (isCustomerProvidedRow(row)) td.style.backgroundColor = "#fde8d0";
             return;
         }
         if (col === colAmount()) {
@@ -893,6 +904,7 @@
             td.style.color = "#1b4f72";
             td.style.fontWeight = "600";
             td.style.border = "";
+            if (isCustomerProvidedRow(row)) td.style.backgroundColor = "#fde8d0";
             return;
         }
         const editable = editableColsForMode();
@@ -907,6 +919,21 @@
             td.style.fontWeight = "";
         }
         td.style.border = "";
+        if (isCustomerProvidedRow(row)) {
+            td.style.backgroundColor = "#fde8d0";
+            if (col === colSeq()) {
+                td.style.color = "#b85c00";
+                td.style.fontWeight = "700";
+            }
+        }
+    };
+
+    const cabinetCgfRenderer = (instance, td, row, col, prop, value, cellProperties) => {
+        Handsontable.renderers.CheckboxRenderer(instance, td, row, col, prop, value, cellProperties);
+        td.style.pointerEvents = "none";
+        if (isCustomerProvidedRow(row)) {
+            td.style.backgroundColor = "#fde8d0";
+        }
     };
 
     const getCellsMeta = (instance, row, col) => {
@@ -918,9 +945,21 @@
         }
         const editable = editableColsForMode();
         const readOnly = projectSummaryReadOnly || !editable.has(col);
+        const classes = [];
+        if (isCustomerProvidedRow(row)) classes.push("ht-customer-provided-row");
+        if (!rootSummaryMode && cabinetViewActive && col === colCgf()) {
+            classes.push("htCenter");
+            return {
+                type: "checkbox",
+                readOnly: true,
+                renderer: cabinetCgfRenderer,
+                className: classes.join(" ")
+            };
+        }
         return {
             renderer: errorCellRenderer,
-            readOnly
+            readOnly,
+            className: classes.join(" ")
         };
     };
 
@@ -936,7 +975,7 @@
             return;
         }
         const nine = isRefColumnMode();
-        const n = nine ? 10 : 9;
+        const n = nine ? 11 : 10;
         const headers = nine ? BASE_HEADERS_9 : BASE_HEADERS_8;
         hot.updateSettings({
             colHeaders: headers,
@@ -951,7 +990,7 @@
         data: [],
         rowHeaders: true,
         colHeaders: BASE_HEADERS_8,
-        columns: Array.from({ length: 9 }, () => ({ type: "text", renderer: errorCellRenderer })),
+        columns: Array.from({ length: 10 }, () => ({ type: "text", renderer: errorCellRenderer })),
         cells: function (row, col) {
             return getCellsMeta(this, row, col);
         },
@@ -970,6 +1009,9 @@
         }
         if (col === colAmount()) {
             TH.classList.add("ht-amount-header");
+        }
+        if (col === colCgf()) {
+            TH.title = "勾选=本厂采购；未勾选=客户提供。柜体视图只读，请到汇总视图修改。";
         }
     });
 
@@ -1129,6 +1171,7 @@
     const mapComponentsToRows8 = (rows) => {
         currentRowWzdh = rows.map((x) => (x.x_wzdh ?? "").toString().trim());
         currentRowCodes = rows.map((x) => (x.x_bm ?? "").toString().trim());
+        currentRowCgf = rows.map((x) => (Number(x.x_cgf ?? x.xCgf ?? 1) === 0 ? 0 : 1));
         return rows.map((x) => ([
             (x.seq ?? "").toString(),
             (x.x_mc ?? "").toString(),
@@ -1138,7 +1181,8 @@
             (x.x_sl ?? "").toString(),
             calcAmountValue(x.x_dj, x.x_fdds, x.x_sl),
             (x.x_fdds ?? "").toString(),
-            (x.x_sccj ?? "").toString()
+            (x.x_sccj ?? "").toString(),
+            Number(x.x_cgf ?? x.xCgf ?? 1) !== 0
         ]));
     };
 
@@ -1159,7 +1203,7 @@
             }
             const next = row.slice(0, 5);
             next.push(refStr);
-            next.push(row[5], row[6], row[7], row[8]);
+            next.push(...row.slice(5));
             return next;
         });
 
@@ -1231,7 +1275,7 @@
         const loadingRows = mapped8.map((row) => {
             const next = row.slice(0, 5);
             next.push("加载中...");
-            next.push(row[5], row[6], row[7], row[8]);
+            next.push(...row.slice(5));
             return next;
         });
         hot.loadData(loadingRows);
@@ -2142,7 +2186,7 @@
 
     hot.addHook("afterChange", (changes, source) => {
         if (!changes || source === "loadData" || source === "recalcAmount" || source === "addRow"
-            || source === "syncByWzdh" || source === "rollbackPrice") {
+            || source === "syncByWzdh" || source === "rollbackPrice" || source === "rollbackCgf") {
             return;
         }
         if (rootSummaryMode) {
@@ -2182,6 +2226,14 @@
         const rowsToFieldSave = new Set();
         let priceChanged = false;
         for (const [row, col] of changes) {
+            if (col === colCgf()) {
+                const checked = currentRowCgf[row] !== 0;
+                if (hot.getDataAtCell(row, col) !== checked) {
+                    hot.setDataAtCell(row, col, checked, "rollbackCgf");
+                    setMessage("采购标志请到汇总视图中修改。", true);
+                }
+                continue;
+            }
             if (triggerCols.has(col)) {
                 rowsToRecalc.add(row);
             }
@@ -3775,7 +3827,7 @@
                 "请确认：壳体「规格型号」按 高*宽*深（H*W*D）填写。\n"
                 + `示例：${HOUSING_DIM.example}\n\n`
                 + "将检查格式与尺寸范围，规范化分隔符为 *，并同步到：\n"
-                + "1）各柜器件下的柜/台/箱/盒元件（单价为 0）\n"
+                + "1）各柜器件下的壳体尺寸元件（名称如 [柜]+单元名，单价为 0）\n"
                 + "2）各柜「包装」属性的规格型号\n"
                 + "是否继续？"
             )) {

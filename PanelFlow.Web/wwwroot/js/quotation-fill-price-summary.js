@@ -24,9 +24,22 @@
         FDDS: 5,
         BJ: 6,
         REF: 7,
-        AMOUNT: 8
+        AMOUNT: 8,
+        CGF: 9
     };
-    const HEADERS = ["序号", "名称", "型号", "单价", "数量", "点数", "报价", "参考价格", "金额"];
+    const HEADERS = ["序号", "名称", "型号", "单价", "数量", "点数", "报价", "参考价格", "金额", "采购"];
+    const COLUMNS = [
+        { type: "text" },
+        { type: "text" },
+        { type: "text" },
+        { type: "text", className: "htRight" },
+        { type: "text", className: "htRight" },
+        { type: "text", className: "htRight" },
+        { type: "text", className: "htRight" },
+        { type: "text", className: "htRight" },
+        { type: "text", className: "htRight" },
+        { type: "text", className: "htCenter", width: 56 }
+    ];
 
     const infoBarEl = document.getElementById("page-info-bar");
     const treeNamesEl = document.getElementById("summary-tree-names");
@@ -35,7 +48,6 @@
     const nodeTotalEl = document.getElementById("summary-node-total");
     const findBtn = document.getElementById("summary-find-btn");
     const replaceBtn = document.getElementById("summary-replace-btn");
-    const customerProvidedBtn = document.getElementById("summary-customer-provided-btn");
     const findPanel = document.getElementById("summary-find-panel");
     const findInput = document.getElementById("summary-find-input");
     const findCountEl = document.getElementById("summary-find-count");
@@ -68,8 +80,9 @@
     let findHits = [];
     let findIndex = -1;
     let replacePreviewOk = false;
-    /** 最近一次表格选区（点工具栏按钮时 HOT 可能已清空 getSelected） */
+    /** 最近一次表格内选区（复制时若焦点已离开格子仍可用）。 */
     let lastSelectedRanges = null;
+    let cgfToggleInFlight = false;
 
     const setMessage = (text, isError) => {
         if (!infoBarEl) return;
@@ -185,12 +198,14 @@
             const hasRef = lastPrice !== null && lastPrice !== undefined && Number.isFinite(Number(lastPrice));
             totalQty += qty;
             totalAmount += amount;
+            const cgf = Number(r.x_cgf ?? r.xCgf ?? r.Xcgf ?? 1) === 0 ? 0 : 1;
             groupMeta.push({
                 name: (r.x_mc ?? "").toString(),
                 spec: (r.x_ggxh ?? "").toString(),
                 wzdh: (r.x_wzdh ?? "").toString(),
                 fdds,
                 bj,
+                cgf,
                 codes: Array.isArray(r.codes) ? r.codes : [],
                 cabinets: Array.isArray(r.cabinets) ? r.cabinets : [],
                 rowCount: Number(r.rowCount ?? 0),
@@ -205,7 +220,7 @@
                     : null
             });
             return [
-                String(idx + 1),
+                cgf === 0 ? `${idx + 1} 客` : String(idx + 1),
                 (r.x_mc ?? "").toString(),
                 (r.x_ggxh ?? "").toString(),
                 fmt2(unitPrice),
@@ -213,10 +228,11 @@
                 fmt2(fdds),
                 fmt2(bj),
                 hasRef ? fmt2(lastPrice) : "",
-                fmt2(amount)
+                fmt2(amount),
+                cgf !== 0
             ];
         });
-        mapped.push(["", "合计", "", "", fmt2(totalQty), "", "", "", fmt2(totalAmount)]);
+        mapped.push(["", "合计", "", "", fmt2(totalQty), "", "", "", fmt2(totalAmount), ""]);
         updateStatusTotal(totalAmount);
         return mapped;
     };
@@ -242,7 +258,14 @@
         updateStatusTotal(totalAmount);
     };
 
-    const loadGroups = async (nameFilter, emptyNameOnly) => {
+    const codesKey = (codes) =>
+        (Array.isArray(codes) ? codes : [])
+            .map((c) => String(c ?? "").trim())
+            .filter((c) => c.length > 0)
+            .sort()
+            .join("\u001f");
+
+    const loadGroups = async (nameFilter, emptyNameOnly, focusCodes) => {
         if (!groupsUrl) {
             setMessage("缺少汇总视图接口地址。", true);
             return;
@@ -270,9 +293,27 @@
         }
         setSelectedTree();
         const data = buildTableRows(result.rows || []);
+        const getScrollTop = () => container.querySelector(".ht_master .wtHolder")?.scrollTop ?? 0;
+        const setScrollTop = (top) => {
+            const el = container.querySelector(".ht_master .wtHolder");
+            if (el) el.scrollTop = top;
+        };
+        const scrollTop = getScrollTop();
         hot.loadData(data);
-        lastSelectedRanges = null;
         hot.updateSettings({ height: calcAmountHeight() });
+        const focusKey = codesKey(focusCodes);
+        if (focusKey) {
+            const idx = groupMeta.findIndex((m) => codesKey(m.codes) === focusKey);
+            // 第 5 参 false：选中时不要把该行滚到视口顶部（否则上面的行会被挤出）
+            if (idx >= 0 && typeof hot.selectCell === "function") {
+                hot.selectCell(idx, COL.CGF, idx, COL.CGF, false);
+            }
+        } else if (typeof hot.deselectCell === "function") {
+            hot.deselectCell();
+            lastSelectedRanges = null;
+        }
+        setScrollTop(scrollTop);
+        requestAnimationFrame(() => setScrollTop(scrollTop));
         clearFindHits();
         setMessage(
             `汇总视图已加载，共 ${(result.rows || []).length} 组。${globalReadOnly ? "" : "可修改点数/报价；"}悬浮/单击「参考价格」可查看历史。`,
@@ -591,39 +632,33 @@
         await loadGroups(currentNameFilter, currentEmptyNameOnly);
     };
 
-    /** 从 Handsontable 选区收集汇总数据行（排除合计行）。 */
-    const collectSelectedGroupRows = () => {
-        if (!hot) return [];
-        // 优先当前选区；点工具栏后可能已清空，回退到记忆的选区
-        const ranges = hot.getSelected() || lastSelectedRanges || [];
-        const rowSet = new Set();
-        ranges.forEach((range) => {
-            if (!range || range.length < 3) return;
-            const r0 = Math.min(range[0], range[2]);
-            const r1 = Math.max(range[0], range[2]);
-            for (let r = r0; r <= r1; r++) {
-                if (!isTotalRow(r) && r < groupMeta.length) rowSet.add(r);
-            }
-        });
-        return [...rowSet]
-            .sort((a, b) => a - b)
-            .map((row) => {
-                const meta = groupMeta[row];
-                if (!meta) return null;
-                return { name: meta.name ?? "", spec: meta.spec ?? "" };
-            })
-            .filter(Boolean);
+    /** 兼容 Handsontable 选区：[[r,c,r2,c2], ...] 或扁平 [r,c,r2,c2]。 */
+    const normalizeHotRanges = (raw) => {
+        if (!raw || !Array.isArray(raw) || raw.length === 0) return [];
+        if (typeof raw[0] === "number") {
+            return raw.length >= 4 ? [raw] : [];
+        }
+        return raw.filter((range) => Array.isArray(range) && range.length >= 4 && typeof range[0] === "number");
     };
 
-    const runToggleCustomerProvided = async () => {
+    const rollbackCgfCell = (rowIndex) => {
+        const meta = groupMeta[rowIndex];
+        if (!hot || !meta) return;
+        hot.setDataAtCell(rowIndex, COL.CGF, meta.cgf !== 0, "rollback");
+    };
+
+    /** 按本行编码切换采购/客户提供。必须用点击坐标上的 row，不能用选区（Handsontable 复选框会改到当前选中行）。 */
+    const runToggleCustomerProvidedForRow = async (rowIndex) => {
         if (globalReadOnly || !toggleCustomerProvidedUrl) {
-            setMessage("当前为只读，无法标记。", true);
-            return;
+            throw new Error("当前为只读，无法标记。");
         }
-        const items = collectSelectedGroupRows();
-        if (items.length === 0) {
-            setMessage("请先在表格中选中要标记的行：单击单元格或拖选；点「序号」可选整行；Ctrl+单击可加选。", true);
-            return;
+        if (rowIndex < 0 || rowIndex >= groupMeta.length || isTotalRow(rowIndex)) {
+            throw new Error("合计行不能切换采购标志。");
+        }
+        const meta = groupMeta[rowIndex];
+        const codes = Array.isArray(meta.codes) ? meta.codes : [];
+        if (codes.length === 0) {
+            throw new Error("该行缺少元件编码，无法切换采购标志。");
         }
         const token = getAntiForgeryToken();
         const response = await fetch(toggleCustomerProvidedUrl, {
@@ -632,15 +667,34 @@
                 "Content-Type": "application/json",
                 ...(token ? { RequestVerificationToken: token } : {})
             },
-            body: JSON.stringify({ items })
+            body: JSON.stringify({
+                items: [{
+                    name: meta.name ?? "",
+                    spec: meta.spec ?? "",
+                    xcgf: meta.cgf ?? 1,
+                    codes
+                }]
+            })
         });
         const payload = await response.json().catch(() => ({}));
         if (!response.ok || payload.success === false) {
-            setMessage(payload.message || "标记失败", true);
-            return;
+            throw new Error(payload.message || "标记失败");
         }
         setMessage(payload.message || "已切换客户提供标记。", false);
-        await loadGroups(currentNameFilter, currentEmptyNameOnly);
+        await loadGroups(currentNameFilter, currentEmptyNameOnly, codes);
+    };
+
+    const requestToggleCgfForRow = (rowIndex) => {
+        if (cgfToggleInFlight) {
+            setMessage("正在切换采购标志，请稍候。", true);
+            return;
+        }
+        cgfToggleInFlight = true;
+        runToggleCustomerProvidedForRow(rowIndex)
+            .catch((err) => setMessage(err.message || "标记失败", true))
+            .finally(() => {
+                cgfToggleInFlight = false;
+            });
     };
 
     const exportZeroPrice = async () => {
@@ -907,45 +961,74 @@
         data: [],
         licenseKey: licenseKey || "non-commercial-and-evaluation",
         colHeaders: HEADERS,
-        columns: HEADERS.map((_, i) => ({
-            type: "text",
-            className: i === COL.REF || i === COL.AMOUNT || i === COL.UNIT_PRICE || i === COL.QTY || i === COL.FDDS || i === COL.BJ
-                ? "htRight"
-                : ""
-        })),
+        columns: COLUMNS,
         rowHeaders: false,
         stretchH: "all",
         height: calcAmountHeight(),
         manualColumnResize: true,
-        // 点工具栏时不要清掉选区，否则「客户提供」取不到行
-        outsideClickDeselects: false,
         selectionMode: "multiple",
+        // 允许复制选中单元格（含只读列：名称/型号等）
+        copyPaste: true,
+        contextMenu: {
+            items: {
+                copy: { name: "复制" }
+            }
+        },
         cells(row, col) {
             const total = isTotalRow(row);
-            const editable = !globalReadOnly && !total && (col === COL.FDDS || col === COL.BJ);
+            const customerProvided = !total && row < groupMeta.length && groupMeta[row]?.cgf === 0;
+            const editable = !globalReadOnly && !total && !customerProvided && (col === COL.FDDS || col === COL.BJ);
             const classes = [];
             if (total) classes.push("htCenter", "fw-semibold");
             if (!total && col === COL.SEQ) classes.push("htCenter");
             if (!total && col === COL.REF && row < groupMeta.length && groupMeta[row]?.ref) {
                 classes.push("ht-ref-price-cell");
             }
+            if (customerProvided) {
+                classes.push("ht-customer-provided-row");
+            }
+            if (col === COL.CGF) {
+                if (!total && !globalReadOnly) classes.push("ht-cgf-cell");
+                return {
+                    readOnly: globalReadOnly || total,
+                    copyable: true,
+                    type: total ? "text" : "checkbox",
+                    className: (classes.join(" ") + " htCenter").trim()
+                };
+            }
             return {
                 readOnly: !editable,
+                copyable: true,
                 className: classes.join(" ")
             };
+        },
+        afterRenderer(TD, row, col) {
+            const customerProvided = row >= 0 && row < groupMeta.length && groupMeta[row]?.cgf === 0;
+            TD.style.backgroundColor = customerProvided ? "#fde8d0" : "";
+            if (customerProvided && col === COL.SEQ) {
+                TD.style.fontWeight = "700";
+                TD.style.color = "#b85c00";
+            } else if (col === COL.SEQ) {
+                TD.style.fontWeight = "";
+                TD.style.color = "";
+            }
         },
         afterGetColHeader(col, TH) {
             TH.classList.remove("ht-ref-price-header", "ht-amount-header");
             if (col === COL.REF) TH.classList.add("ht-ref-price-header");
             if (col === COL.AMOUNT) TH.classList.add("ht-amount-header");
+            if (col === COL.CGF) {
+                TH.title = "勾选=本厂采购；取消勾选=客户提供（加「(客)」前缀、橙色底、报价清零）";
+            }
         },
         afterSelectionEnd() {
-            lastSelectedRanges = hot.getSelected();
+            const sel = normalizeHotRanges(hot.getSelected());
+            const valid = sel.filter((r) => Number(r[0]) >= 0 && Number(r[2]) >= 0);
+            if (valid.length) lastSelectedRanges = valid;
         },
         afterOnCellMouseDown(event, coords) {
             if (coords.row < 0 || isTotalRow(coords.row)) return;
-            // 点「序号」选中整行，便于批量「客户提供」
-            if (coords.col === COL.SEQ && !globalReadOnly) {
+            if (coords.col === COL.SEQ) {
                 const ctrl = event.ctrlKey || event.metaKey;
                 const lastCol = HEADERS.length - 1;
                 if (ctrl && typeof hot.selectCells === "function") {
@@ -960,7 +1043,7 @@
                 } else if (typeof hot.selectRows === "function") {
                     hot.selectRows(coords.row);
                 }
-                lastSelectedRanges = hot.getSelected();
+                lastSelectedRanges = normalizeHotRanges(hot.getSelected());
                 return;
             }
             if (coords.col !== COL.REF) return;
@@ -994,9 +1077,39 @@
             const pending = [];
             changes.forEach(([row, col]) => {
                 if (isTotalRow(row) || row >= groupMeta.length) return;
+                if (col === COL.CGF) {
+                    const meta = groupMeta[row];
+                    if (!meta || globalReadOnly) {
+                        rollbackCgfCell(row);
+                        return;
+                    }
+                    const checked = hot.getDataAtCell(row, COL.CGF) === true;
+                    const intended = checked ? 1 : 0;
+                    if (intended === (meta.cgf ?? 1)) return;
+                    if (cgfToggleInFlight) {
+                        rollbackCgfCell(row);
+                        setMessage("正在切换采购标志，请稍候。", true);
+                        return;
+                    }
+                    cgfToggleInFlight = true;
+                    runToggleCustomerProvidedForRow(row)
+                        .catch((err) => {
+                            rollbackCgfCell(row);
+                            setMessage(err.message || "标记失败", true);
+                        })
+                        .finally(() => {
+                            cgfToggleInFlight = false;
+                        });
+                    return;
+                }
                 if (col !== COL.FDDS && col !== COL.BJ) return;
                 const meta = groupMeta[row];
                 if (!meta) return;
+                if (meta.cgf === 0) {
+                    hot.setDataAtCell(row, COL.FDDS, fmt2(meta.fdds), "rollback");
+                    hot.setDataAtCell(row, COL.BJ, fmt2(meta.bj), "rollback");
+                    return;
+                }
 
                 // 防御：拖填不应改到报价列（beforeAutofill 已拦；此处再回滚）
                 if (isAutofill && col === COL.BJ) {
@@ -1063,13 +1176,6 @@
     findPrevBtn?.addEventListener("click", () => jumpToFind(findIndex - 1));
     findNextBtn?.addEventListener("click", () => jumpToFind(findIndex + 1));
     replaceBtn?.addEventListener("click", openReplaceModal);
-    // mousedown 时阻止默认，避免按钮抢焦点导致 HOT 清选区
-    customerProvidedBtn?.addEventListener("mousedown", (e) => {
-        e.preventDefault();
-    });
-    customerProvidedBtn?.addEventListener("click", () => {
-        runToggleCustomerProvided().catch((e) => setMessage(e.message || "标记失败", true));
-    });
     document.getElementById("summary-replace-preview-btn")?.addEventListener("click", () => {
         runReplacePreview().catch((e) => setMessage(e.message || "预览失败", true));
     });
@@ -1318,6 +1424,64 @@
         isActive: () => priceWorkspace?.classList.contains("view-mode-summary") === true
     };
 
+    /** 将当前选区复制为制表符分隔文本（兼容只读格 / 工具栏抢焦点）。 */
+    const copySelectionToClipboard = async () => {
+        if (!hot) return false;
+        const ranges = hot.getSelected() || lastSelectedRanges;
+        if (!ranges || ranges.length === 0) return false;
+
+        const rowMap = new Map(); // row -> { minC, maxC }
+        ranges.forEach((range) => {
+            if (!range || range.length < 4) return;
+            const r0 = Math.min(range[0], range[2]);
+            const r1 = Math.max(range[0], range[2]);
+            const c0 = Math.min(range[1], range[3]);
+            const c1 = Math.max(range[1], range[3]);
+            for (let r = r0; r <= r1; r++) {
+                if (r < 0 || isTotalRow(r)) continue;
+                const prev = rowMap.get(r);
+                if (!prev) rowMap.set(r, { minC: c0, maxC: c1 });
+                else {
+                    prev.minC = Math.min(prev.minC, c0);
+                    prev.maxC = Math.max(prev.maxC, c1);
+                }
+            }
+        });
+        if (rowMap.size === 0) return false;
+
+        const sortedRows = [...rowMap.keys()].sort((a, b) => a - b);
+        const globalMinC = Math.min(...[...rowMap.values()].map((v) => v.minC));
+        const globalMaxC = Math.max(...[...rowMap.values()].map((v) => v.maxC));
+        const lines = sortedRows.map((r) => {
+            const cells = [];
+            for (let c = globalMinC; c <= globalMaxC; c++) {
+                const v = hot.getDataAtCell(r, c);
+                cells.push(v == null ? "" : String(v));
+            }
+            return cells.join("\t");
+        });
+        const text = lines.join("\n");
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(text);
+            } else {
+                const ta = document.createElement("textarea");
+                ta.value = text;
+                ta.style.position = "fixed";
+                ta.style.left = "-9999px";
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand("copy");
+                document.body.removeChild(ta);
+            }
+            setMessage(`已复制 ${sortedRows.length} 行到剪贴板。`, false);
+            return true;
+        } catch {
+            setMessage("复制失败，请检查浏览器剪贴板权限。", true);
+            return false;
+        }
+    };
+
     document.addEventListener("keydown", (e) => {
         if (!priceWorkspace?.classList.contains("view-mode-summary")) return;
         const mod = e.ctrlKey || e.metaKey;
@@ -1328,6 +1492,15 @@
         if (mod && (e.key === "h" || e.key === "H") && !globalReadOnly) {
             e.preventDefault();
             openReplaceModal();
+        }
+        if (mod && (e.key === "c" || e.key === "C")) {
+            const tag = (e.target?.tagName || "").toLowerCase();
+            if (tag === "input" || tag === "textarea") return;
+            // 主动复制选区，避免只读格/失焦时无法 Ctrl+C
+            if (hot?.getSelected()?.length || lastSelectedRanges?.length) {
+                e.preventDefault();
+                copySelectionToClipboard().catch(() => { });
+            }
         }
         if (e.key === "F3" && findPanel && !findPanel.classList.contains("d-none")) {
             e.preventDefault();

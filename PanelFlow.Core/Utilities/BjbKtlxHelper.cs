@@ -67,6 +67,33 @@ public static class BjbKtlxHelper
         return t is "柜" or "台" or "箱" or "盒";
     }
 
+    /// <summary>
+    /// 「同步壳体尺寸」写入的器件 L3 名称：<c>[柜]+P1控制柜</c>（简称加括号 + Level1.x_mc 原文，不裁剪）。
+    /// </summary>
+    public static string FormatSyncedHousingBodyName(int ktlx, string? level1UnitName)
+    {
+        var shortName = GetShortName(ktlx);
+        if (string.IsNullOrEmpty(shortName))
+            return string.Empty;
+
+        return $"[{shortName}]{level1UnitName ?? string.Empty}";
+    }
+
+    /// <summary>
+    /// 是否为同步壳体尺寸产生的器件 L3：历史纯简称「柜/台/箱/盒」，或新格式以「[柜]/[台]/[箱]/[盒]」开头。
+    /// </summary>
+    public static bool IsSyncedHousingBodyName(string? name)
+    {
+        var t = (name ?? string.Empty).Trim();
+        if (IsShortName(t))
+            return true;
+
+        return t.StartsWith("[柜]", StringComparison.Ordinal)
+               || t.StartsWith("[台]", StringComparison.Ordinal)
+               || t.StartsWith("[箱]", StringComparison.Ordinal)
+               || t.StartsWith("[盒]", StringComparison.Ordinal);
+    }
+
     /// <summary>将展示名或简称解析为枚举值；空串 → null；无法识别 → false。</summary>
     public static bool TryParseDisplayName(string? label, out int? ktlx)
     {

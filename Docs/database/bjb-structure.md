@@ -122,8 +122,8 @@ BJFAT.fabh = 2026-02-012
 **项目元件汇总 / 填价进度口径**（`GetProjectComponentSummary`、`GetProjectFillProgress`）：
 
 - 12 位编码且中间四位 `0001`
-- **排除** `x_mc` 全等为「柜 / 台 / 箱 / 盒」的同步壳体简称 L3（`BjbKtlxHelper.IsShortName`，单价恒 0、不参与填价）
-- 进度看板与汇总列表使用同一排除规则，避免未填价被简称行污染
+- **排除**「同步壳体尺寸」写入的 L3：`x_mc` 为历史纯简称「柜/台/箱/盒」，或以 `[柜]`/`[台]`/`[箱]`/`[盒]` 开头（如 `[柜]+P1控制柜`）；判定见 `BjbKtlxHelper.IsSyncedHousingBodyName`（单价恒 0、不参与填价）
+- 进度看板与汇总列表使用同一排除规则，避免未填价被同步行污染
 
 **零价询价导出**（`ExportZeroPriceInquiryExcel`）：上述口径 + `x_bj_dj = 0`，按名称+规格汇总 `SUM(x_sl)`，Excel 仅三列：元件名称、规格型号、数量。FillPrice 根节点汇总视图提供按钮；HTTPS 下可另存为选路径，HTTP(IP) 回退浏览器下载文件夹（同 MergeExcel）。
 
@@ -167,7 +167,7 @@ Level 1 单元行上的 **柜 / 台 / 箱 / 盒** 身份由可空列 `x_ktlx` �
 | `x_bz` | char(300) | 备注 |
 | `x_lx` | int | 类型（见 §3） |
 | `x_ktlx` | int NULL | **柜体类型**（仅 Level 1；见 §3.1 / [bjb-x-ktlx-design.md](bjb-x-ktlx-design.md)） |
-| `x_cgf` | int | 采购标志，默认 1 |
+| `x_cgf` | int | 采购标志：`1`=需采购（默认），`0`=不采购（客户提供）。填价汇总视图可切换；正式汇总时 `=0` 的元件金额不计入 `BJB_XMYJB.x_zje`，数量记入 `x_bcg_sl` |
 
 **金额计算（填价 UI）：**
 
@@ -192,9 +192,9 @@ Level 1 单元行上的 **柜 / 台 / 箱 / 盒** 身份由可空列 `x_ktlx` �
 
 - 树构建：`QuotationController.BuildQuotationPriceViewModelAsync`
 - 结构写回：`QuotationStructureService`
-- 柜内元件 API：`GetCabinetComponents`（12 位、`x_bm` 前缀匹配）
+- 柜内元件 API：`GetCabinetComponents`（12 位、`x_bm` 前缀匹配；显示序：名称 → 去掉「(客)」的型号 → 编码）
 - 附加费用 API：`GetCabinetAdditionalItems`（8 位、无 12 位子行）
-- 项目元件汇总：`GetProjectComponentSummary`（排除柜/台/箱/盒简称行）
+- 项目元件汇总：`GetProjectComponentSummary`（排除同步壳体尺寸 L3）
 - 零价询价导出：`ExportZeroPriceInquiryExcel`
 
 ---

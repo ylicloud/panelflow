@@ -292,6 +292,8 @@
         }
         <span class="text-muted">|</span>
         <span><span class="legend-swatch sw-amount"></span>金额列</span>
+        <span class="text-muted">|</span>
+        <span><span class="legend-swatch sw-customer"></span>客户提供</span>
     </div>
 </div>
 
@@ -543,7 +545,7 @@ else
                     @if (Model.CanEdit)
                     {
                         <span class="small text-muted">
-                            <i class="bi bi-info-circle me-1"></i>名称/规格/数量等字段与单价修改后自动写入；Ctrl/Cmd+单击单价可 ×1.05 加价
+                            <i class="bi bi-info-circle me-1"></i>名称/规格/数量等字段与单价修改后自动写入；Ctrl/Cmd+单击单价可 ×1.05 加价。末列「采购」只读，客户提供请到汇总视图勾选切换。
                         </span>
                     }
                 </div>
@@ -626,10 +628,6 @@ else
                     {
                         <button id="summary-replace-btn" type="button" class="btn btn-sm btn-outline-secondary" title="Ctrl+H">
                             <i class="bi bi-pencil-square me-1"></i>替换型号
-                        </button>
-                        <button id="summary-customer-provided-btn" type="button" class="btn btn-sm btn-outline-secondary"
-                                title="在选中行的型号前切换「(客)」标记（客户提供，采购可忽略；不影响指纹/参考价）">
-                            <i class="bi bi-person-badge me-1"></i>客户提供
                         </button>
                     }
                     @if (Model.IsInPriceSource)
@@ -722,7 +720,7 @@ else
                     @Html.AntiForgeryToken()
                 </form>
                 <div class="small text-muted mt-2 flex-shrink-0">
-                    <i class="bi bi-info-circle me-1"></i>可改「点数」「报价」；型号请用「替换型号」。选中行后可点「客户提供」切换型号前缀「(客)」（单击/拖选单元格，或点「序号」选整行；Ctrl 加选；圆括号不进指纹）。悬浮/单击「参考价格」可查看历史趋势。
+                    <i class="bi bi-info-circle me-1"></i>可改「点数」「报价」；型号请用「替换型号」。点末列「采购」复选框可切换客户提供：勾选=本厂采购，取消勾选=客户提供（加「(客)」、橙色底、报价清零）。选中单元格可用 Ctrl+C 或右键「复制」。悬浮/单击「参考价格」可查看历史趋势。
                 </div>
             }
         </div>

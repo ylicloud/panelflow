@@ -26,6 +26,9 @@ public class BjbItem
     /// <summary>类型（11=器件元件行）</summary>
     public int? x_lx { get; set; }
 
+    /// <summary>采购标志：1=采购，0=不采购（客户提供）；空视为 1</summary>
+    public int? x_cgf { get; set; }
+
     /// <summary>柜体类型（仅 Level 1：1柜/2台/3箱/4盒/5其他；费用项与非 L1 为 null）</summary>
     public int? x_ktlx { get; set; }
 

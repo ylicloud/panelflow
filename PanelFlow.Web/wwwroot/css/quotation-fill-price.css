@@ -244,6 +244,21 @@
     background-color: #fff3cd !important;
 }
 
+/* 汇总视图：x_cgf=0（客户提供）整行底色；afterRenderer 会再写内联背景，避免被 Handsontable 默认白底盖掉 */
+#hot-summary-container td.ht-customer-provided-row,
+#hot-summary-container .htCore td.ht-customer-provided-row {
+    background-color: #fde8d0 !important;
+}
+
+#hot-summary-container td.ht-cgf-cell {
+    cursor: pointer;
+}
+
+#hot-container td.ht-customer-provided-row,
+#hot-container .htCore td.ht-customer-provided-row {
+    background-color: #fde8d0 !important;
+}
+
 .legend-swatch {
     display: inline-block;
     width: 14px;
@@ -259,6 +274,7 @@
 .legend-swatch.sw-deviation { background-color: #fff3cd; }
 .legend-swatch.sw-ref { background-color: #d1e7dd; }
 .legend-swatch.sw-amount { background-color: #d6eaf8; }
+.legend-swatch.sw-customer { background-color: #fde8d0; }
 
 /* ---------- 控制柜拖拽排序 ---------- */
 #tree-children-container li[draggable="true"] {

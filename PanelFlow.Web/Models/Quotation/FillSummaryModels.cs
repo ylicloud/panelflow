@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 
 namespace PanelFlow.Web.Models.Quotation;
 
@@ -33,7 +34,7 @@ public sealed class ReplaceFillSummarySpecRequest
     public bool EmptyNameOnly { get; set; }
 }
 
-/// <summary>汇总视图：对选中分组切换型号前缀「(客)」（客户提供）。</summary>
+/// <summary>汇总视图：对选中分组切换采购标志 x_cgf，并同步型号前缀「(客)」。</summary>
 public sealed class ToggleCustomerProvidedSpecRequest
 {
     [Required]
@@ -48,4 +49,11 @@ public sealed class ToggleCustomerProvidedSpecItem
 
     /// <summary>当前规格型号 x_ggxh。</summary>
     public string Spec { get; set; } = string.Empty;
+
+    /// <summary>当前采购标志：1=采购，0=客户提供。</summary>
+    [JsonPropertyName("xcgf")]
+    public int Xcgf { get; set; } = 1;
+
+    /// <summary>该分组对应的 L3 编码（x_bm），优先按编码精确写回。</summary>
+    public List<string> Codes { get; set; } = [];
 }

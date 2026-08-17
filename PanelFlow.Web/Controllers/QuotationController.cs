@@ -1084,8 +1084,8 @@ WHERE fabh = {quotationNo}
     }
 
     /// <summary>
-    /// 将各控制柜「壳体」(Level2, x_lx=13) 的规格/单位/数量/厂家，按 Level1.x_ktlx 简称
-    /// （柜/台/箱/盒）upsert 到该柜「器件」下的 Level3 元件（单价相关字段置 0，避免重复计价）。
+    /// 将各控制柜「壳体」(Level2, x_lx=13) 的规格/单位/数量/厂家，按 Level1.x_ktlx
+    /// upsert 到该柜「器件」下的 Level3 元件：名称形如「[柜]+P1控制柜」（单价相关字段置 0，避免重复计价）。
     /// </summary>
     [HttpPost]
     [ValidateAntiForgeryToken]
@@ -1131,9 +1131,13 @@ WHERE fabh = {quotationNo}
             })
             .ToListAsync();
 
-        var ktlxByCab = rows
+        var level1ByCab = rows
             .Where(x => x.Code.Length == 4 && x.Code is not ("0" or "9999"))
-            .ToDictionary(x => x.Code, x => x.Ktlx, StringComparer.Ordinal);
+            .GroupBy(x => x.Code, StringComparer.Ordinal)
+            .ToDictionary(
+                g => g.Key,
+                g => g.First(),
+                StringComparer.Ordinal);
 
         var housings = rows
             .Where(x => x.Code.Length == 8 && x.Lx == housingXlx)
@@ -1195,17 +1199,19 @@ WHERE fabh = {quotationNo}
                     continue;
                 }
 
-                if (!ktlxByCab.TryGetValue(cabinetCode, out var ktlx)
-                    || !ktlx.HasValue
-                    || ktlx.Value < BjbKtlxHelper.Cabinet
-                    || ktlx.Value > BjbKtlxHelper.Case)
+                if (!level1ByCab.TryGetValue(cabinetCode, out var level1)
+                    || !level1.Ktlx.HasValue
+                    || level1.Ktlx.Value < BjbKtlxHelper.Cabinet
+                    || level1.Ktlx.Value > BjbKtlxHelper.Case)
                 {
                     skippedNoType++;
                     continue;
                 }
 
-                var shortName = BjbKtlxHelper.GetShortName(ktlx.Value);
-                if (string.IsNullOrEmpty(shortName))
+                var ktlx = level1.Ktlx.Value;
+                // Level1.x_mc 原文不裁剪；例：[柜]+P1控制柜
+                var bodyName = BjbKtlxHelper.FormatSyncedHousingBodyName(ktlx, level1.Name);
+                if (string.IsNullOrEmpty(bodyName))
                 {
                     skippedNoType++;
                     continue;
@@ -1224,7 +1230,7 @@ WHERE fabh = {quotationNo}
                 var qty = housing.Qty ?? 0m;
                 // 壳体 L2 指纹 = 规范化尺寸（含 *），勿用 SpecNormalizer（会去掉 *）
                 var housingWzdh = spec;
-                // L3 柜/台/箱/盒元件仍走元件指纹口径
+                // L3 同步壳体元件仍走元件指纹口径
                 var elementWzdh = SpecNormalizer.Normalize(spec);
 
                 // 写回 L2 壳体规格与尺寸指纹（即使规格已规范，也补齐 x_wzdh）
@@ -1257,15 +1263,15 @@ WHERE fabh = {quotationNo}
                     .OrderBy(x => x.Code, StringComparer.Ordinal)
                     .ToList();
 
-                var shortNameRows = deviceComponents
-                    .Where(x => BjbKtlxHelper.IsShortName(x.Name))
+                var syncedBodyRows = deviceComponents
+                    .Where(x => BjbKtlxHelper.IsSyncedHousingBodyName(x.Name))
                     .OrderBy(x => x.Code, StringComparer.Ordinal)
                     .ToList();
 
-                if (shortNameRows.Count > 0)
+                if (syncedBodyRows.Count > 0)
                 {
-                    var keep = shortNameRows[^1];
-                    foreach (var dup in shortNameRows.Take(shortNameRows.Count - 1))
+                    var keep = syncedBodyRows[^1];
+                    foreach (var dup in syncedBodyRows.Take(syncedBodyRows.Count - 1))
                     {
                         await _db.Database.ExecuteSqlInterpolatedAsync($@"
 DELETE FROM BJB
@@ -1275,7 +1281,7 @@ WHERE fabh = {quotationNo}
 
                     var affected = await _db.Database.ExecuteSqlInterpolatedAsync($@"
 UPDATE BJB SET
-    x_mc     = {shortName},
+    x_mc     = {bodyName},
     x_ggxh   = {spec},
     x_dw     = {unit},
     x_sl     = {qty},
@@ -1310,7 +1316,7 @@ INSERT INTO BJB
 (fabh, x_bm, x_mc, x_dw, x_dj, x_fdds, x_sl, x_bj_fdds, x_bj_dj, x_bjb_bj, x_bjb_dj,
  x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf, x_ktlx)
 VALUES
-({quotationNo}, {newCode}, {shortName}, {unit}, {0m}, {0m}, {qty}, {0m}, {0m}, {0m}, {0m},
+({quotationNo}, {newCode}, {bodyName}, {unit}, {0m}, {0m}, {qty}, {0m}, {0m}, {0m}, {0m},
  NULL, {0m}, {0m}, {string.Empty}, {spec}, {vendor}, {string.Empty}, {0m}, {string.Empty}, {elementWzdh}, {11}, {1}, {null})");
                     inserted++;
                 }
@@ -1337,7 +1343,7 @@ VALUES
                 packagingSynced,
                 normalizedHousing,
                 message = total > 0
-                    ? $"已同步 {total} 条柜/台/箱/盒元件（更新 {updated}，新增 {inserted}，单价为 0）{pkgMsg}{normMsg}{skipMsg}"
+                    ? $"已同步 {total} 条壳体尺寸元件（更新 {updated}，新增 {inserted}，名称如 [柜]+单元名，单价为 0）{pkgMsg}{normMsg}{skipMsg}"
                     : packagingSynced > 0
                         ? $"包装规格已同步 {packagingSynced} 条{normMsg}{skipMsg}"
                         : skipParts.Count > 0
@@ -1545,15 +1551,16 @@ WHERE fabh = {quotationNo}
                 Qty = x.x_sl,
                 FloatRate = x.x_fdds,
                 Vendor = (x.x_sccj ?? string.Empty).Trim(),
-                Wzdh = (x.x_wzdh ?? string.Empty).Trim()
+                Wzdh = (x.x_wzdh ?? string.Empty).Trim(),
+                Cgf = x.x_cgf
             })
             .ToListAsync();
 
-        var components = rows
-            .Where(x => x.Code.Length == 12
-                        && x.Code.StartsWith(cabinetCode, StringComparison.Ordinal)
-                        && x.Code.Substring(4, 4) == "0001")
-            .OrderBy(x => x.Code)
+        var components = OrderCabinetDeviceComponents(
+                rows.Where(x => IsCabinetDeviceComponent(x.Code, cabinetCode)),
+                x => x.Name,
+                x => x.Spec,
+                x => x.Code)
             .Select((x, index) => new
             {
                 seq = index + 1,
@@ -1566,7 +1573,8 @@ WHERE fabh = {quotationNo}
                 x_fdds = x.FloatRate ?? 0m,
                 x_sccj = x.Vendor,
                 // 如果 DB 中 x_wzdh 为空，实时计算
-                x_wzdh = string.IsNullOrWhiteSpace(x.Wzdh) ? SpecNormalizer.Normalize(x.Spec) : x.Wzdh
+                x_wzdh = string.IsNullOrWhiteSpace(x.Wzdh) ? SpecNormalizer.Normalize(x.Spec) : x.Wzdh,
+                x_cgf = NormalizeCgf(x.Cgf)
             })
             .ToList();
 
@@ -1652,7 +1660,7 @@ WHERE fabh = {quotationNo}
     }
 
     /// <summary>
-    /// 与 GetCabinetComponents 相同行序（按 x_bm）；LEFT JOIN STD_PRICE_BJ，关联 b.x_key_ry = s.ggxh，返回标准价 bj。不使用 TRIM/f_cleanString，便于索引利用。
+    /// 与 GetCabinetComponents 相同行序（名称 → 去掉「(客)」的型号 → x_bm）；LEFT JOIN STD_PRICE_BJ，关联 b.x_key_ry = s.ggxh。
     /// </summary>
     [HttpGet]
     public async Task<IActionResult> GetCabinetReferenceBj(string id, string unitCode)
@@ -1662,22 +1670,44 @@ WHERE fabh = {quotationNo}
         if (string.IsNullOrWhiteSpace(quotationNo) || string.IsNullOrWhiteSpace(cabinetCode))
             return BadRequest(new { success = false, message = "报价单编号和节点编码不能为空" });
 
-        var rows = await _db.Database.SqlQueryRaw<CabinetReferenceBjRow>($@"
-SELECT s.bj AS RefBj
+        var bjb = await _db.BjbItems
+            .AsNoTracking()
+            .Where(x => x.fabh == quotationNo)
+            .Select(x => new
+            {
+                Code = (x.x_bm ?? string.Empty).Trim(),
+                Name = (x.x_mc ?? string.Empty).Trim(),
+                Spec = (x.x_ggxh ?? string.Empty).Trim()
+            })
+            .ToListAsync();
+
+        var ordered = OrderCabinetDeviceComponents(
+            bjb.Where(x => IsCabinetDeviceComponent(x.Code, cabinetCode)),
+            x => x.Name,
+            x => x.Spec,
+            x => x.Code);
+
+        var sqlRows = await _db.Database.SqlQueryRaw<CabinetReferenceBjKeyedRow>($@"
+SELECT LTRIM(RTRIM(b.x_bm)) AS Code, s.bj AS RefBj
 FROM BJB AS b
 LEFT JOIN STD_PRICE_BJ AS s
     ON b.x_key_ry = s.ggxh
 WHERE b.fabh = {{0}}
   AND LEN(b.x_bm) = 12
   AND SUBSTRING(b.x_bm, 1, 4) = {{1}}
-  AND SUBSTRING(b.x_bm, 5, 4) = '0001'
-ORDER BY b.x_bm",
+  AND SUBSTRING(b.x_bm, 5, 4) = '0001'",
             quotationNo, cabinetCode).ToListAsync();
+
+        var bjByCode = sqlRows
+            .GroupBy(x => (x.Code ?? string.Empty).Trim(), StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().RefBj, StringComparer.Ordinal);
 
         return Ok(new
         {
             success = true,
-            rows = rows.Select(x => new { refBj = x.RefBj }).ToList()
+            rows = ordered
+                .Select(x => new { refBj = bjByCode.TryGetValue(x.Code, out var bj) ? bj : null })
+                .ToList()
         });
     }
 
@@ -1706,6 +1736,7 @@ ORDER BY b.x_bm",
             .Select(x => new
             {
                 Code = (x.x_bm ?? string.Empty).Trim(),
+                Name = (x.x_mc ?? string.Empty).Trim(),
                 Spec = (x.x_ggxh ?? string.Empty).Trim(),
                 Wzdh = (x.x_wzdh ?? string.Empty).Trim(),
                 Lx = x.x_lx
@@ -1714,12 +1745,11 @@ ORDER BY b.x_bm",
 
         _logger.LogInformation("[GetReferencePrice] 查询到 BJB 行数={Total}, fabh={Fabh}", bjbRows.Count, quotationNo);
 
-        var components = bjbRows
-            .Where(x => x.Code.Length == 12
-                        && x.Code.StartsWith(cabinetCode, StringComparison.Ordinal)
-                        && x.Code.Substring(4, 4) == "0001")
-            .OrderBy(x => x.Code)
-            .ToList();
+        var components = OrderCabinetDeviceComponents(
+            bjbRows.Where(x => IsCabinetDeviceComponent(x.Code, cabinetCode)),
+            x => x.Name,
+            x => x.Spec,
+            x => x.Code);
 
         _logger.LogInformation("[GetReferencePrice] 过滤后元件行数={Count} (Length==12 && StartsWith({CabinetCode}) && Substring(4,4)==\"0001\")", components.Count, cabinetCode);
 
@@ -1867,11 +1897,11 @@ ORDER BY b.x_bm",
             })
             .ToListAsync();
 
-        // 排除同步壳体尺寸写入的简称 L3（柜/台/箱/盒），此类行单价恒 0、不参与填价总览
+        // 排除同步壳体尺寸写入的 L3（[柜]+单元名 或历史纯简称），此类行单价恒 0、不参与填价总览
         var summary = rows
             .Where(x => x.Code.Length == 12
                         && x.Code.Substring(4, 4) == "0001"
-                        && !BjbKtlxHelper.IsShortName(x.Name))
+                        && !BjbKtlxHelper.IsSyncedHousingBodyName(x.Name))
             .GroupBy(x => new
             {
                 x.Name,
@@ -1907,7 +1937,7 @@ ORDER BY b.x_bm",
     }
 
     /// <summary>
-    /// 汇总视图：本单 L3 元件按 (x_mc, x_ggxh, x_fdds, x_bj_dj) 分组；可选按名称筛选。
+    /// 汇总视图：本单 L3 元件按 (x_mc, x_ggxh, x_fdds, x_bj_dj, x_cgf) 分组；可选按名称筛选。
     /// 同时返回名称树节点列表，供左侧目录刷新。
     /// </summary>
     [HttpGet]
@@ -1939,6 +1969,7 @@ ORDER BY b.x_bm",
                 QuotePrice = x.x_bj_dj ?? 0m,
                 Qty = x.x_sl ?? 0m,
                 FloatRate = x.x_fdds ?? 0m,
+                Cgf = x.x_cgf,
                 Lx = x.x_lx
             })
             .ToListAsync();
@@ -1958,9 +1989,10 @@ ORDER BY b.x_bm",
                 x.Code,
                 x.Name,
                 x.Spec,
-                x.QuotePrice,
+                QuotePrice = NormalizeCgf(x.Cgf) == 0 ? 0m : x.QuotePrice,
                 x.Qty,
                 x.FloatRate,
+                Cgf = NormalizeCgf(x.Cgf),
                 EffectiveWzdh = string.IsNullOrWhiteSpace(x.Wzdh)
                     ? SpecNormalizer.Normalize(x.Spec)
                     : x.Wzdh
@@ -1973,7 +2005,7 @@ ORDER BY b.x_bm",
             {
                 name = g.Key,
                 rowCount = g.Count(),
-                groupCount = g.Select(x => (x.Spec, x.FloatRate, x.QuotePrice)).Distinct().Count()
+                groupCount = g.Select(x => (x.Spec, x.FloatRate, x.QuotePrice, x.Cgf)).Distinct().Count()
             })
             .OrderBy(x => string.IsNullOrEmpty(x.name) ? "\uFFFF" : x.name, StringComparer.Ordinal)
             .ToList();
@@ -1986,7 +2018,7 @@ ORDER BY b.x_bm",
                 : components;
 
         var groupDrafts = scoped
-            .GroupBy(x => new { x.Name, x.Spec, x.FloatRate, x.QuotePrice })
+            .GroupBy(x => new { x.Name, x.Spec, x.FloatRate, x.QuotePrice, x.Cgf })
             .Select(g =>
             {
                 var qty = g.Sum(x => x.Qty);
@@ -2014,16 +2046,18 @@ ORDER BY b.x_bm",
                     x_sl = qty,
                     x_fdds = g.Key.FloatRate,
                     x_bj_dj = g.Key.QuotePrice,
+                    x_cgf = g.Key.Cgf,
                     amount,
                     codes,
                     cabinets,
                     rowCount = g.Count()
                 };
             })
+            // 按去掉「(客)」后的型号排序，避免切换客户提供后该行跳到别处
             .OrderBy(x => x.x_mc, StringComparer.Ordinal)
-            .ThenBy(x => x.x_ggxh, StringComparer.Ordinal)
+            .ThenBy(x => CustomerProvidedSpecMarker.RemovePrefix(x.x_ggxh), StringComparer.Ordinal)
             .ThenBy(x => x.x_fdds)
-            .ThenBy(x => x.x_bj_dj)
+            .ThenBy(x => x.codes.Count > 0 ? x.codes[0] : string.Empty, StringComparer.Ordinal)
             .ToList();
 
         var distinctWzdh = groupDrafts
@@ -2084,6 +2118,7 @@ ORDER BY b.x_bm",
                     g.x_sl,
                     g.x_fdds,
                     g.x_bj_dj,
+                    g.x_cgf,
                     g.amount,
                     g.codes,
                     g.cabinets,
@@ -2355,8 +2390,8 @@ WHERE fabh = {quotationNo}
     }
 
     /// <summary>
-    /// 汇总视图：对选中分组切换型号前缀「(客)」（客户提供 / 采购可忽略；圆括号不进指纹）。
-    /// 已有前缀则去掉，否则加到最前面；按 (名称, 当前型号) 匹配本单 L3 并重算 x_wzdh。
+    /// 汇总视图：对选中分组切换采购标志 x_cgf（客户提供 / 采购），并同步型号前缀「(客)」。
+    /// x_cgf=1 → 0 且加前缀；x_cgf=0 → 1 且去前缀。按 (名称, 当前型号, 当前 x_cgf) 匹配本单 L3。
     /// </summary>
     [HttpPost]
     [ValidateAntiForgeryToken]
@@ -2369,25 +2404,30 @@ WHERE fabh = {quotationNo}
         if (request?.Items == null || request.Items.Count == 0)
             return BadRequest(new { success = false, message = "请先选中要标记的行" });
 
-        // 去重：(name, spec)；加前缀超长时 Limit 保留「(客)」、截断型号末尾
-        var unique = new List<(string Name, string Spec, string NewSpec, bool Truncated)>();
+        // 去重：有编码按编码；否则 (name, spec, cgf)。加前缀超长时 Limit 保留「(客)」、截断型号末尾
+        var unique = new List<(string Name, string Spec, int OldCgf, int NewCgf, string NewSpec, bool Truncated, List<string> Codes)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in request.Items)
         {
             var name = (item.Name ?? string.Empty).Trim();
             var spec = (item.Spec ?? string.Empty).Trim();
-            var key = name + "\u001F" + spec;
+            var oldCgf = NormalizeCgf(item.Xcgf);
+            var codes = (item.Codes ?? [])
+                .Select(c => (c ?? string.Empty).Trim())
+                .Where(c => c.Length > 0)
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            var key = codes.Count > 0
+                ? "codes:" + string.Join(",", codes.OrderBy(c => c, StringComparer.Ordinal))
+                : name + "\u001F" + spec + "\u001F" + oldCgf;
             if (!seen.Add(key))
                 continue;
 
-            var toggled = CustomerProvidedSpecMarker.Toggle(spec);
-            var limited = BjbImportFieldLimits.Limit(toggled, BjbImportFieldLimits.XGgxh);
-            if (string.Equals(limited, spec, StringComparison.Ordinal))
-                continue;
-
-            // 加标时若截断过头导致正式前缀不完整，仍尽量保留已截断结果（极少见）
-            var truncated = !string.Equals(limited, toggled, StringComparison.Ordinal);
-            unique.Add((name, spec, limited, truncated));
+            var newCgf = oldCgf == 0 ? 1 : 0;
+            var aligned = CustomerProvidedSpecMarker.AlignSpec(spec, newCgf);
+            var limited = BjbImportFieldLimits.Limit(aligned, BjbImportFieldLimits.XGgxh);
+            var truncated = !string.Equals(limited, aligned, StringComparison.Ordinal);
+            unique.Add((name, spec, oldCgf, newCgf, limited, truncated, codes));
         }
 
         if (unique.Count == 0)
@@ -2402,9 +2442,11 @@ WHERE fabh = {quotationNo}
             var removed = 0;
             var truncatedGroups = 0;
 
-            foreach (var (name, spec, newSpec, truncated) in unique)
+            foreach (var (name, spec, oldCgf, newCgf, newSpec, truncated, codes) in unique)
             {
-                var matches = await FindFillSummaryNameSpecRowsAsync(quotationNo, name, spec);
+                var matches = codes.Count > 0
+                    ? await FindFillSummaryByCodesAsync(quotationNo, codes)
+                    : await FindFillSummaryNameSpecRowsAsync(quotationNo, name, spec, oldCgf);
                 if (matches.Count == 0)
                     continue;
 
@@ -2413,16 +2455,34 @@ WHERE fabh = {quotationNo}
 
                 foreach (var row in matches)
                 {
-                    affected += await _db.Database.ExecuteSqlInterpolatedAsync($@"
+                    if (newCgf == 0)
+                    {
+                        affected += await _db.Database.ExecuteSqlInterpolatedAsync($@"
 UPDATE BJB
 SET x_ggxh = {newSpec},
-    x_wzdh = {newWzdh}
+    x_wzdh = {newWzdh},
+    x_cgf = 0,
+    x_bj_dj = 0,
+    x_bjb_bj = 0,
+    x_bjb_dj = 0,
+    x_dj = 0
 WHERE fabh = {quotationNo}
   AND LTRIM(RTRIM(x_bm)) = {row.Code}");
+                    }
+                    else
+                    {
+                        affected += await _db.Database.ExecuteSqlInterpolatedAsync($@"
+UPDATE BJB
+SET x_ggxh = {newSpec},
+    x_wzdh = {newWzdh},
+    x_cgf = 1
+WHERE fabh = {quotationNo}
+  AND LTRIM(RTRIM(x_bm)) = {row.Code}");
+                    }
                     allCabinets.Add(row.CabName);
                 }
 
-                if (CustomerProvidedSpecMarker.HasPrefix(newSpec))
+                if (newCgf == 0)
                     added++;
                 else
                     removed++;
@@ -2446,7 +2506,7 @@ WHERE fabh = {quotationNo}
                 truncatedGroups,
                 cabinetCount = cabinets.Count,
                 cabinets,
-                message = $"已切换「{CustomerProvidedSpecMarker.Prefix}」标记：加标 {added} 组 / 去标 {removed} 组，共 {affected} 条（{cabinets.Count} 个柜）{truncNote}"
+                message = $"已切换客户提供：标为客户提供 {added} 组 / 恢复采购 {removed} 组，共 {affected} 条（{cabinets.Count} 个柜）{truncNote}"
             });
         }
         catch (Exception ex)
@@ -2459,7 +2519,7 @@ WHERE fabh = {quotationNo}
 
     /// <summary>
     /// 导出单价为 0 的柜内元件（询价用）：按名称+规格汇总数量，列仅名称/规格/数量。
-    /// 口径与项目元件汇总一致（12 位、中间四位 0001、排除柜/台/箱/盒简称行）。
+    /// 口径与项目元件汇总一致（12 位、中间四位 0001、排除同步壳体尺寸 L3）。
     /// </summary>
     [HttpGet]
     public async Task<IActionResult> ExportZeroPriceInquiryExcel(string id)
@@ -2487,14 +2547,16 @@ WHERE fabh = {quotationNo}
                 Name = (x.x_mc ?? string.Empty).Trim(),
                 Spec = (x.x_ggxh ?? string.Empty).Trim(),
                 Price = x.x_bj_dj ?? 0m,
-                Qty = x.x_sl ?? 0m
+                Qty = x.x_sl ?? 0m,
+                Cgf = x.x_cgf
             })
             .ToListAsync();
 
         var zeroPriceGroups = rows
             .Where(x => x.Code.Length == 12
                         && x.Code.Substring(4, 4) == "0001"
-                        && !BjbKtlxHelper.IsShortName(x.Name)
+                        && !BjbKtlxHelper.IsSyncedHousingBodyName(x.Name)
+                        && (x.Cgf ?? 1) != 0
                         && x.Price == 0m)
             .GroupBy(x => new { x.Name, x.Spec })
             .Select(g => new
@@ -2864,12 +2926,12 @@ WHERE fabh = {quotationNo}
             .GroupBy(x => x.Code)
             .ToDictionary(g => g.Key, g => string.IsNullOrWhiteSpace(g.First().Name) ? g.Key : g.First().Name);
 
-        // 元件行筛选 + 按 x_bm 字典序排序，建立柜内 RowSeq（排除同步壳体简称行）
+        // 元件行筛选 + 按 x_bm 字典序排序，建立柜内 RowSeq（排除同步壳体尺寸 L3）
         var components = rows
             .Where(x => x.Lx == 11
                         && x.Code.Length == 12
                         && x.Code.Substring(4, 4) == "0001"
-                        && !BjbKtlxHelper.IsShortName(x.Name))
+                        && !BjbKtlxHelper.IsSyncedHousingBodyName(x.Name))
             .OrderBy(x => x.Code, StringComparer.Ordinal)
             .ToList();
 
@@ -4760,13 +4822,39 @@ WHERE fabh = {fabh}
 
     private static bool IsFillSummaryComponent(string code, string name, int? lx)
     {
-        // 与 GetProjectComponentSummary 一致：12 位、中间 0001、排除壳体简称；不以 x_lx 再过滤
+        // 与 GetProjectComponentSummary 一致：12 位、中间 0001、排除同步壳体尺寸 L3；不以 x_lx 再过滤
         _ = lx;
         var trimmed = (code ?? string.Empty).Trim();
         return trimmed.Length == 12
                && trimmed.Substring(4, 4) == "0001"
-               && !BjbKtlxHelper.IsShortName(name);
+               && !BjbKtlxHelper.IsSyncedHousingBodyName(name);
     }
+
+    /// <summary>柜内器件元件：12 位、本柜前缀、中间码 0001。</summary>
+    private static bool IsCabinetDeviceComponent(string code, string cabinetCode)
+    {
+        var c = (code ?? string.Empty).Trim();
+        var cab = (cabinetCode ?? string.Empty).Trim();
+        return c.Length == 12
+               && cab.Length > 0
+               && c.StartsWith(cab, StringComparison.Ordinal)
+               && c.Substring(4, 4) == "0001";
+    }
+
+    /// <summary>柜内元件显示序：名称 → 去掉「(客)」的型号 → 编码（避免客户提供前缀把行插到最前）。</summary>
+    private static List<T> OrderCabinetDeviceComponents<T>(
+        IEnumerable<T> rows,
+        Func<T, string> nameSelector,
+        Func<T, string> specSelector,
+        Func<T, string> codeSelector)
+        => rows
+            .OrderBy(x => nameSelector(x) ?? string.Empty, StringComparer.Ordinal)
+            .ThenBy(x => CustomerProvidedSpecMarker.RemovePrefix(specSelector(x)), StringComparer.Ordinal)
+            .ThenBy(x => codeSelector(x) ?? string.Empty, StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>采购标志：仅 0 为不采购（客户提供），其余（含空）视为 1。</summary>
+    private static int NormalizeCgf(int? value) => value == 0 ? 0 : 1;
 
     private async Task<List<WzdhComponentMatch>> FindFillSummaryGroupRowsAsync(
         string quotationNo,
@@ -4853,8 +4941,54 @@ WHERE fabh = {fabh}
     private async Task<List<WzdhComponentMatch>> FindFillSummaryNameSpecRowsAsync(
         string quotationNo,
         string name,
-        string spec)
+        string spec,
+        int xcgf)
     {
+        var cgf = NormalizeCgf(xcgf);
+        var rows = await _db.BjbItems
+            .AsNoTracking()
+            .Where(x => x.fabh == quotationNo)
+            .Select(x => new
+            {
+                Code = (x.x_bm ?? string.Empty).Trim(),
+                Name = (x.x_mc ?? string.Empty).Trim(),
+                Spec = (x.x_ggxh ?? string.Empty).Trim(),
+                Cgf = x.x_cgf,
+                Lx = x.x_lx
+            })
+            .ToListAsync();
+
+        var cabinetNames = rows
+            .Where(x => x.Code.Length == 4 && x.Code != "0" && x.Code != "9999")
+            .GroupBy(x => x.Code)
+            .ToDictionary(g => g.Key, g => string.IsNullOrWhiteSpace(g.First().Name) ? g.Key : g.First().Name);
+
+        return rows
+            .Where(x => IsFillSummaryComponent(x.Code, x.Name, x.Lx)
+                        && string.Equals(x.Name, name, StringComparison.Ordinal)
+                        && string.Equals(x.Spec, spec, StringComparison.Ordinal)
+                        && NormalizeCgf(x.Cgf) == cgf)
+            .Select(x => new WzdhComponentMatch(
+                x.Code,
+                x.Code[..4],
+                cabinetNames.TryGetValue(x.Code[..4], out var cabName) ? cabName : x.Code[..4],
+                x.Name,
+                x.Spec))
+            .OrderBy(x => x.Code, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private async Task<List<WzdhComponentMatch>> FindFillSummaryByCodesAsync(
+        string quotationNo,
+        IReadOnlyList<string> codes)
+    {
+        var codeSet = codes
+            .Select(c => (c ?? string.Empty).Trim())
+            .Where(c => c.Length > 0)
+            .ToHashSet(StringComparer.Ordinal);
+        if (codeSet.Count == 0)
+            return [];
+
         var rows = await _db.BjbItems
             .AsNoTracking()
             .Where(x => x.fabh == quotationNo)
@@ -4873,9 +5007,7 @@ WHERE fabh = {fabh}
             .ToDictionary(g => g.Key, g => string.IsNullOrWhiteSpace(g.First().Name) ? g.Key : g.First().Name);
 
         return rows
-            .Where(x => IsFillSummaryComponent(x.Code, x.Name, x.Lx)
-                        && string.Equals(x.Name, name, StringComparison.Ordinal)
-                        && string.Equals(x.Spec, spec, StringComparison.Ordinal))
+            .Where(x => codeSet.Contains(x.Code) && IsFillSummaryComponent(x.Code, x.Name, x.Lx))
             .Select(x => new WzdhComponentMatch(
                 x.Code,
                 x.Code[..4],
@@ -6088,8 +6220,9 @@ internal class SummaryMatchKey
     public string Vendor { get; set; } = string.Empty;
 }
 
-internal class CabinetReferenceBjRow
+internal class CabinetReferenceBjKeyedRow
 {
+    public string? Code { get; set; }
     public decimal? RefBj { get; set; }
 }
 

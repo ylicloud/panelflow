@@ -28,11 +28,34 @@ public static class CustomerProvidedSpecMarker
     /// </summary>
     public static string Toggle(string? spec)
     {
+        return HasPrefix(spec) ? RemovePrefix(spec) : EnsurePrefix(spec);
+    }
+
+    /// <summary>确保有正式前缀 <c>(客)</c>；旧方括号前缀会升级为圆括号。</summary>
+    public static string EnsurePrefix(string? spec)
+    {
+        var s = (spec ?? string.Empty).Trim();
+        if (s.StartsWith(Prefix, StringComparison.Ordinal))
+            return s;
+        if (s.StartsWith(LegacyPrefix, StringComparison.Ordinal))
+            return Prefix + s[LegacyPrefix.Length..].TrimStart();
+        return Prefix + s;
+    }
+
+    /// <summary>去掉正式或旧前缀；无前缀则原样返回。</summary>
+    public static string RemovePrefix(string? spec)
+    {
         var s = (spec ?? string.Empty).Trim();
         if (s.StartsWith(Prefix, StringComparison.Ordinal))
             return s[Prefix.Length..].TrimStart();
         if (s.StartsWith(LegacyPrefix, StringComparison.Ordinal))
             return s[LegacyPrefix.Length..].TrimStart();
-        return Prefix + s;
+        return s;
     }
+
+    /// <summary>
+    /// 按采购标志对齐规格前缀：<c>x_cgf=0</c> 确保有「(客)」；否则去掉前缀。
+    /// </summary>
+    public static string AlignSpec(string? spec, int xcgf)
+        => xcgf == 0 ? EnsurePrefix(spec) : RemovePrefix(spec);
 }
