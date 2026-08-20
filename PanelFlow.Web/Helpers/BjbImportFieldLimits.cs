@@ -29,6 +29,12 @@ internal static class BjbImportFieldLimits
     /// <summary>x_wzdh char(100)</summary>
     public const int XWzdh = 100;
 
+    /// <summary>x_bz char(300)</summary>
+    public const int XBz = 300;
+
+    /// <summary>导入元件表列数（含备注）。</summary>
+    public const int ImportColumnCount = 9;
+
     private static readonly Encoding DbAnsiEncoding = CreateDbAnsiEncoding();
 
     private static Encoding CreateDbAnsiEncoding()
@@ -114,6 +120,7 @@ internal static class BjbImportFieldLimits
                 AppendColumnLengthError(errors, rowNo, 3, component.Name, XMc, "名称");
                 AppendColumnLengthError(errors, rowNo, 4, component.Spec, XGgxh, "规格");
                 AppendColumnLengthError(errors, rowNo, 7, component.Vendor, XSccj, "生产厂家");
+                AppendColumnLengthError(errors, rowNo, 9, component.Remark, XBz, "备注");
 
                 var wzdh = normalizeSpec(component.Spec);
                 if (SqlLen(wzdh) > XWzdh)
@@ -217,7 +224,8 @@ internal static class BjbImportFieldLimits
                 SourceRowNo = rowNo,
                 Name = c3Name,
                 Spec = c4Spec,
-                Vendor = c7Vendor
+                Vendor = c7Vendor,
+                Remark = row.Count > 8 ? row[8] : string.Empty
             });
         }
 
@@ -226,8 +234,8 @@ internal static class BjbImportFieldLimits
 
     private static List<string> NormalizeColumns(IReadOnlyList<string?>? source)
     {
-        var normalized = new List<string>(8);
-        for (var i = 0; i < 8; i++)
+        var normalized = new List<string>(ImportColumnCount);
+        for (var i = 0; i < ImportColumnCount; i++)
         {
             var value = source != null && i < source.Count ? source[i] : string.Empty;
             normalized.Add((value ?? string.Empty).Trim());
@@ -314,5 +322,6 @@ internal static class BjbImportFieldLimits
         public string Name { get; set; } = string.Empty;
         public string Spec { get; set; } = string.Empty;
         public string Vendor { get; set; } = string.Empty;
+        public string Remark { get; set; } = string.Empty;
     }
 }

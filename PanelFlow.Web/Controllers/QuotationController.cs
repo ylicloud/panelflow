@@ -1172,8 +1172,9 @@ WHERE fabh = {quotationNo}
             return BadRequest(new
             {
                 success = false,
-                message = "壳体规格格式错误，须为高*宽*深三段数字（示例："
-                          + HousingDimensionHelper.ExampleSpec + "）。请修正后再同步：\n"
+                message = "壳体规格无法抽出高*宽*深（示例："
+                          + HousingDimensionHelper.ExampleSpec
+                          + "；允许夹杂说明如「不锈钢2200*1000*800」）。请修正后再同步：\n"
                           + string.Join("\n", formatErrors.Take(30))
                           + (formatErrors.Count > 30 ? $"\n…共 {formatErrors.Count} 处" : "")
             });
@@ -1552,7 +1553,8 @@ WHERE fabh = {quotationNo}
                 FloatRate = x.x_fdds,
                 Vendor = (x.x_sccj ?? string.Empty).Trim(),
                 Wzdh = (x.x_wzdh ?? string.Empty).Trim(),
-                Cgf = x.x_cgf
+                Cgf = x.x_cgf,
+                Remark = (x.x_bz ?? string.Empty).Trim()
             })
             .ToListAsync();
 
@@ -1574,7 +1576,8 @@ WHERE fabh = {quotationNo}
                 x_sccj = x.Vendor,
                 // 如果 DB 中 x_wzdh 为空，实时计算
                 x_wzdh = string.IsNullOrWhiteSpace(x.Wzdh) ? SpecNormalizer.Normalize(x.Spec) : x.Wzdh,
-                x_cgf = NormalizeCgf(x.Cgf)
+                x_cgf = NormalizeCgf(x.Cgf),
+                x_bz = x.Remark
             })
             .ToList();
 
@@ -1582,7 +1585,114 @@ WHERE fabh = {quotationNo}
     }
 
     /// <summary>
-    /// 柜体视图：按 x_bm 自动保存 12 位元件行的名称/规格/单位/数量/浮动/厂家（不含单价，单价走既有同步路径）。
+    /// 柜体视图查找：从 startUnitCode 起向后遍历各控制柜器件行，
+    /// 在名称/规格/厂家/备注/单价中做包含匹配（不区分大小写）。
+    /// </summary>
+    [HttpGet]
+    public async Task<IActionResult> SearchCabinetDeviceComponents(
+        string id,
+        string? keyword,
+        string? startUnitCode)
+    {
+        var quotationNo = (id ?? string.Empty).Trim();
+        var kw = (keyword ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(quotationNo))
+            return BadRequest(new { success = false, message = "报价单编号不能为空" });
+        if (string.IsNullOrWhiteSpace(kw))
+            return Ok(new { success = true, hits = Array.Empty<object>() });
+
+        var kwLower = kw.ToLowerInvariant();
+
+        var rows = await _db.BjbItems
+            .AsNoTracking()
+            .Where(x => x.fabh == quotationNo)
+            .Select(x => new
+            {
+                Code = (x.x_bm ?? string.Empty).Trim(),
+                Name = (x.x_mc ?? string.Empty).Trim(),
+                Spec = (x.x_ggxh ?? string.Empty).Trim(),
+                Vendor = (x.x_sccj ?? string.Empty).Trim(),
+                Remark = (x.x_bz ?? string.Empty).Trim(),
+                Price = x.x_bj_dj ?? 0m
+            })
+            .ToListAsync();
+
+        var cabinets = rows
+            .Where(x => x.Code.Length == 4 && x.Code is not ("0" or "9999"))
+            .GroupBy(x => x.Code, StringComparer.Ordinal)
+            .Select(g => new { Code = g.Key, Name = g.First().Name })
+            .OrderBy(x => x.Code, StringComparer.Ordinal)
+            .ToList();
+
+        if (cabinets.Count == 0)
+            return Ok(new { success = true, hits = Array.Empty<object>() });
+
+        var startCode = (startUnitCode ?? string.Empty).Trim();
+        var startIdx = 0;
+        if (!string.IsNullOrEmpty(startCode))
+        {
+            var found = cabinets.FindIndex(c => string.Equals(c.Code, startCode, StringComparison.Ordinal));
+            if (found >= 0)
+                startIdx = found;
+        }
+
+        static bool ContainsIgnoreCase(string text, string needle) =>
+            !string.IsNullOrEmpty(needle)
+            && (text ?? string.Empty).Contains(needle, StringComparison.OrdinalIgnoreCase);
+
+        static string ResolveMatchField(string name, string spec, string vendor, string remark, decimal price, string needle)
+        {
+            if (ContainsIgnoreCase(name, needle)) return "name";
+            if (ContainsIgnoreCase(spec, needle)) return "spec";
+            if (ContainsIgnoreCase(vendor, needle)) return "vendor";
+            if (ContainsIgnoreCase(remark, needle)) return "remark";
+            var priceText = price.ToString("0.##", CultureInfo.InvariantCulture);
+            var priceFixed = price.ToString("0.00", CultureInfo.InvariantCulture);
+            if (ContainsIgnoreCase(priceText, needle) || ContainsIgnoreCase(priceFixed, needle))
+                return "price";
+            return "name";
+        }
+
+        var hits = new List<object>();
+        for (var i = startIdx; i < cabinets.Count; i++)
+        {
+            var cab = cabinets[i];
+            var components = OrderCabinetDeviceComponents(
+                rows.Where(x => IsCabinetDeviceComponent(x.Code, cab.Code)),
+                x => x.Name,
+                x => x.Spec,
+                x => x.Code);
+
+            for (var rowIndex = 0; rowIndex < components.Count; rowIndex++)
+            {
+                var c = components[rowIndex];
+                var priceText = c.Price.ToString("0.##", CultureInfo.InvariantCulture);
+                var priceFixed = c.Price.ToString("0.00", CultureInfo.InvariantCulture);
+                var matched = ContainsIgnoreCase(c.Name, kwLower)
+                              || ContainsIgnoreCase(c.Spec, kwLower)
+                              || ContainsIgnoreCase(c.Vendor, kwLower)
+                              || ContainsIgnoreCase(c.Remark, kwLower)
+                              || ContainsIgnoreCase(priceText, kwLower)
+                              || ContainsIgnoreCase(priceFixed, kwLower);
+                if (!matched)
+                    continue;
+
+                hits.Add(new
+                {
+                    unitCode = cab.Code,
+                    unitName = string.IsNullOrWhiteSpace(cab.Name) ? cab.Code : cab.Name,
+                    code = c.Code,
+                    rowIndex,
+                    matchField = ResolveMatchField(c.Name, c.Spec, c.Vendor, c.Remark, c.Price, kwLower)
+                });
+            }
+        }
+
+        return Ok(new { success = true, hits, startUnitCode = cabinets[startIdx].Code });
+    }
+
+    /// <summary>
+    /// 柜体视图：按 x_bm 自动保存 12 位元件行的名称/规格/单位/数量/浮动/厂家/备注（不含单价，单价走既有同步路径）。
     /// 规格变更时重算 x_wzdh；并按当前单价与浮动回写 x_dj。
     /// </summary>
     [HttpPost]
@@ -1627,6 +1737,9 @@ WHERE fabh = {quotationNo}
                 var spec = string.IsNullOrWhiteSpace(item.Spec) ? " " : item.Spec.Trim();
                 var unit = string.IsNullOrWhiteSpace(item.Unit) ? " " : item.Unit.Trim();
                 var vendor = string.IsNullOrWhiteSpace(item.Vendor) ? " " : item.Vendor.Trim();
+                var remark = BjbImportFieldLimits.Limit(item.Remark, BjbImportFieldLimits.XBz);
+                if (string.IsNullOrWhiteSpace(remark))
+                    remark = " ";
                 var wzdh = SpecNormalizer.Normalize(spec);
                 if (string.IsNullOrWhiteSpace(wzdh))
                     wzdh = " ";
@@ -1640,6 +1753,7 @@ UPDATE BJB SET
     x_sl     = {item.Qty},
     x_fdds   = {item.FloatRate},
     x_sccj   = {vendor},
+    x_bz     = {remark},
     x_wzdh   = {wzdh},
     x_dj     = {dj}
 WHERE fabh = {quotationNo}
@@ -3136,15 +3250,16 @@ WHERE fabh = {quotationNo}
 
             var rows = new List<List<string>>();
             var consecutiveEmptyRows = 0;
+            const int colCount = BjbImportFieldLimits.ImportColumnCount;
 
             // 第 1 行视为标题行，导入时跳过。
             var dataStartRow = sheet.FirstRowNum + 1;
             for (var r = dataStartRow; r <= sheet.LastRowNum; r++)
             {
                 var row = sheet.GetRow(r);
-                var item = new List<string>(8);
+                var item = new List<string>(colCount);
                 var hasValue = false;
-                for (var c = 0; c < 8; c++)
+                for (var c = 0; c < colCount; c++)
                 {
                     var cell = row?.GetCell(c, MissingCellPolicy.RETURN_BLANK_AS_NULL);
                     var text = cell == null ? string.Empty : formatter.FormatCellValue(cell, evaluator).Trim();
@@ -3218,7 +3333,7 @@ WHERE fabh = {quotationNo}
 
         var workbook = new XSSFWorkbook();
         var sheet = workbook.CreateSheet("元件表");
-        var headers = new[] { "序号", "单元号", "名称", "规格", "单价", "数量", "生产厂家", "总价" };
+        var headers = new[] { "序号", "单元号", "名称", "规格", "单价", "数量", "生产厂家", "总价", "备注" };
 
         var headerRow = sheet.CreateRow(0);
         for (var c = 0; c < headers.Length; c++)
@@ -3231,14 +3346,14 @@ WHERE fabh = {quotationNo}
         {
             var row = sheet.CreateRow(r + 1);
             var cols = rows[r] ?? [];
-            for (var c = 0; c < 8; c++)
+            for (var c = 0; c < headers.Length; c++)
             {
                 var value = c < cols.Count ? (cols[c] ?? string.Empty) : string.Empty;
                 row.CreateCell(c).SetCellValue(value);
             }
         }
 
-        for (var c = 0; c < 8; c++)
+        for (var c = 0; c < headers.Length; c++)
         {
             sheet.AutoSizeColumn(c);
         }
@@ -3256,7 +3371,7 @@ WHERE fabh = {quotationNo}
     }
 
     /// <summary>
-    /// 导出方案 Excel：从 BJB 生成可再导入的 8 列元件表（与打开 Excel / 另存表格格式一致）。
+    /// 导出方案 Excel：从 BJB 生成可再导入的元件表（与打开 Excel / 另存表格格式一致，含备注）。
     /// 可选 <paramref name="units"/>：逗号分隔的 4 位柜码，仅导出指定控制柜及其元件。
     /// </summary>
     [HttpGet]
@@ -3318,7 +3433,7 @@ WHERE fabh = {quotationNo}
 
         var workbook = new XSSFWorkbook();
         var sheet = workbook.CreateSheet("元件表");
-        var headers = new[] { "序号", "单元号", "名称", "规格", "单价", "数量", "生产厂家", "总价" };
+        var headers = new[] { "序号", "单元号", "名称", "规格", "单价", "数量", "生产厂家", "总价", "备注" };
         var headerRow = sheet.CreateRow(0);
         for (var c = 0; c < headers.Length; c++)
         {
@@ -3342,6 +3457,7 @@ WHERE fabh = {quotationNo}
             titleRow.CreateCell(5).SetCellValue("1");
             titleRow.CreateCell(6).SetCellValue(string.Empty);
             titleRow.CreateCell(7).SetCellValue(string.Empty);
+            titleRow.CreateCell(8).SetCellValue(string.Empty);
             serial += 1;
 
             var components = allRows
@@ -3369,11 +3485,12 @@ WHERE fabh = {quotationNo}
                 row.CreateCell(5).SetCellValue(qty.ToString("0.####", CultureInfo.InvariantCulture));
                 row.CreateCell(6).SetCellValue((component.x_sccj ?? string.Empty).Trim());
                 row.CreateCell(7).SetCellValue(total.ToString("0.####", CultureInfo.InvariantCulture));
+                row.CreateCell(8).SetCellValue((component.x_bz ?? string.Empty).Trim());
                 serial += 1;
             }
         }
 
-        for (var c = 0; c < 8; c++)
+        for (var c = 0; c < headers.Length; c++)
         {
             sheet.AutoSizeColumn(c);
         }
@@ -3669,7 +3786,7 @@ INSERT INTO BJB
  x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf, x_ktlx)
 VALUES
 ({fabh}, {xbm}, {row.Xmc}, {row.Xdw}, {row.Xdj}, {row.Xfdds}, {row.Xsl}, {0m}, {row.XbjDj}, {row.XbjbBj}, {row.XbjbDj},
- {importTime}, {0m}, {0m}, {string.Empty}, {row.Xggxh}, {row.Xsccj}, {string.Empty}, {0m}, {string.Empty}, {row.Xwzdh}, {row.Xlx}, {1}, {row.Xktlx})");
+ {importTime}, {0m}, {0m}, {string.Empty}, {row.Xggxh}, {row.Xsccj}, {string.Empty}, {0m}, {row.Xbz}, {row.Xwzdh}, {row.Xlx}, {1}, {row.Xktlx})");
                 }
 
                 current += 1;
@@ -3692,7 +3809,7 @@ INSERT INTO BJB
  x_bjb_datetime, x_bjb_fdds, x_wzfy, x_flbh, x_ggxh, x_sccj, x_key_ry, x_jsgsbh, x_bz, x_wzdh, x_lx, x_cgf, x_ktlx)
 VALUES
 ({fabh}, {xbm}, {row.Xmc}, {row.Xdw}, {row.Xdj}, {row.Xfdds}, {row.Xsl}, {0m}, {row.XbjDj}, {row.XbjbBj}, {row.XbjbDj},
- {importTime}, {0m}, {0m}, {string.Empty}, {row.Xggxh}, {row.Xsccj}, {string.Empty}, {0m}, {string.Empty}, {row.Xwzdh}, {row.Xlx}, {1}, {row.Xktlx})");
+ {importTime}, {0m}, {0m}, {string.Empty}, {row.Xggxh}, {row.Xsccj}, {string.Empty}, {0m}, {row.Xbz}, {row.Xwzdh}, {row.Xlx}, {1}, {row.Xktlx})");
             }
 
             if (unitCount > 0 && quotation.dqzt == 1)
@@ -4567,6 +4684,7 @@ WHERE fabh = {fabh}
                         Xmc = component.Name,
                         Xggxh = component.Spec,
                         Xsccj = component.Vendor,
+                        Xbz = component.Remark,
                         Xwzdh = BjbImportFieldLimits.Limit(
                             SpecNormalizer.Normalize(component.Spec), BjbImportFieldLimits.XWzdh),
                         Xdj = component.Price,
@@ -4599,6 +4717,7 @@ WHERE fabh = {fabh}
             var c5Price = row[4];
             var c6Qty = row[5];
             var c7Vendor = row[6];
+            var c9Remark = row.Count > 8 ? row[8] : string.Empty;
 
             if (!string.IsNullOrWhiteSpace(c2UnitMarker))
             {
@@ -4631,6 +4750,7 @@ WHERE fabh = {fabh}
                 Name = BjbImportFieldLimits.Limit(c3Name, BjbImportFieldLimits.XMc),
                 Spec = BjbImportFieldLimits.Limit(c4Spec, BjbImportFieldLimits.XGgxh),
                 Vendor = BjbImportFieldLimits.Limit(c7Vendor, BjbImportFieldLimits.XSccj),
+                Remark = BjbImportFieldLimits.Limit(c9Remark, BjbImportFieldLimits.XBz),
                 Price = ParseDecimal(c5Price),
                 Qty = ParseDecimal(c6Qty)
             });
@@ -4690,8 +4810,9 @@ WHERE fabh = {fabh}
 
     private static List<string> NormalizeColumns(List<string?>? source)
     {
-        var normalized = new List<string>(8);
-        for (var i = 0; i < 8; i++)
+        var colCount = BjbImportFieldLimits.ImportColumnCount;
+        var normalized = new List<string>(colCount);
+        for (var i = 0; i < colCount; i++)
         {
             var value = source != null && i < source.Count ? source[i] : string.Empty;
             normalized.Add((value ?? string.Empty).Trim());
@@ -4841,14 +4962,18 @@ WHERE fabh = {fabh}
                && c.Substring(4, 4) == "0001";
     }
 
-    /// <summary>柜内元件显示序：名称 → 去掉「(客)」的型号 → 编码（避免客户提供前缀把行插到最前）。</summary>
+    /// <summary>
+    /// 柜内元件显示序：普通元件在前，同步壳体尺寸行（[柜]+单元名 等）置底；
+    /// 组内再按 名称 → 去掉「(客)」的型号 → 编码。
+    /// </summary>
     private static List<T> OrderCabinetDeviceComponents<T>(
         IEnumerable<T> rows,
         Func<T, string> nameSelector,
         Func<T, string> specSelector,
         Func<T, string> codeSelector)
         => rows
-            .OrderBy(x => nameSelector(x) ?? string.Empty, StringComparer.Ordinal)
+            .OrderBy(x => BjbKtlxHelper.IsSyncedHousingBodyName(nameSelector(x)) ? 1 : 0)
+            .ThenBy(x => nameSelector(x) ?? string.Empty, StringComparer.Ordinal)
             .ThenBy(x => CustomerProvidedSpecMarker.RemovePrefix(specSelector(x)), StringComparer.Ordinal)
             .ThenBy(x => codeSelector(x) ?? string.Empty, StringComparer.Ordinal)
             .ToList();
@@ -6183,6 +6308,7 @@ internal class BjbWriteRow
     public string Xdw { get; set; } = string.Empty;
     public string Xsccj { get; set; } = string.Empty;
     public string Xwzdh { get; set; } = string.Empty;
+    public string Xbz { get; set; } = string.Empty;
     public decimal Xdj { get; set; }
     public decimal Xsl { get; set; }
     public decimal Xfdds { get; set; }
@@ -6205,6 +6331,7 @@ internal class ComponentSourceRow
     public string Name { get; set; } = string.Empty;
     public string Spec { get; set; } = string.Empty;
     public string Vendor { get; set; } = string.Empty;
+    public string Remark { get; set; } = string.Empty;
     public decimal Price { get; set; }
     public decimal Qty { get; set; }
 }
@@ -6311,4 +6438,5 @@ public class CabinetComponentFieldRow
     public decimal Qty { get; set; }
     public decimal FloatRate { get; set; }
     public string? Vendor { get; set; }
+    public string? Remark { get; set; }
 }

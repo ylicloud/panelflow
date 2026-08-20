@@ -181,6 +181,7 @@ public class ApplicationDbContext : DbContext
             entity.Property(e => e.x_fdds).HasColumnName("x_fdds").HasColumnType("numeric(18,4)");
             entity.Property(e => e.x_sccj).HasColumnName("x_sccj").HasColumnType("char(50)");
             entity.Property(e => e.x_wzdh).HasColumnName("x_wzdh").HasColumnType("char(100)");
+            entity.Property(e => e.x_bz).HasColumnName("x_bz").HasColumnType("char(300)");
             entity.Property(e => e.x_bjb_dj).HasColumnName("x_bjb_dj").HasColumnType("numeric(18,4)");
             entity.Property(e => e.x_bjb_bj).HasColumnName("x_bjb_bj").HasColumnType("numeric(18,4)");
             entity.Property(e => e.x_lx).HasColumnName("x_lx");

@@ -5,6 +5,8 @@ namespace PanelFlow.Core.Utilities;
 
 /// <summary>
 /// 壳体规格尺寸：按 高*宽*深（H*W*D）解析与规范化。
+/// 允许规格前后夹杂说明文字（如「不锈钢2200*1000*800」）；
+/// 若出现多组尺寸（如「2200*800*800, 柜顶箱 400*400*400」），只取第一组。
 /// </summary>
 public static class HousingDimensionHelper
 {
@@ -18,16 +20,19 @@ public static class HousingDimensionHelper
     /// <summary>示例：高*宽*深</summary>
     public const string ExampleSpec = "2000*800*600";
 
-    private static readonly Regex SeparatorRegex = new(
-        @"[xX\u00D7\uFF0A\*]+",
+    /// <summary>
+    /// 从任意文本中抽取「数 + 分隔符 + 数 + 分隔符 + 数」。
+    /// 分隔符：x/X/×/＊/* 及可选空白。多组时只取从左起第一组。
+    /// </summary>
+    private static readonly Regex DimensionExtractRegex = new(
+        @"(\d+(?:\.\d+)?)\s*[xX\u00D7\uFF0A\*]+\s*(\d+(?:\.\d+)?)\s*[xX\u00D7\uFF0A\*]+\s*(\d+(?:\.\d+)?)",
         RegexOptions.Compiled);
-
-    private static readonly Regex SpacesRegex = new(@"\s+", RegexOptions.Compiled);
 
     public readonly record struct ParsedDimension(decimal Height, decimal Width, decimal Depth);
 
     /// <summary>
-    /// 解析规格：仅认「三个数 + 分隔符」。分隔符可为 x/X/×/＊/* 及空白。
+    /// 解析规格：从原文中抽取高*宽*深三段数字（可夹杂汉字/括号等说明）。
+    /// 多组尺寸只取第一组。
     /// </summary>
     public static bool TryParse(string? raw, out ParsedDimension dim, out string? error)
     {
@@ -40,21 +45,18 @@ public static class HousingDimensionHelper
             return false;
         }
 
-        s = SpacesRegex.Replace(s, "");
-        s = SeparatorRegex.Replace(s, "*");
-        // 去掉首尾多余 *
-        s = s.Trim('*');
-
-        var parts = s.Split('*', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length != 3)
+        // Match = 从左起第一组；如「2200*800*800, 柜顶箱 400*400*400」→ 2200*800*800
+        var match = DimensionExtractRegex.Match(s);
+        if (!match.Success)
         {
-            error = "须为高*宽*深三段数字（示例：" + ExampleSpec + "）";
+            error = "须包含高*宽*深三段数字（示例：" + ExampleSpec
+                    + "；可夹杂说明如「不锈钢2200*1000*800」）";
             return false;
         }
 
-        if (!TryParseNumber(parts[0], out var h)
-            || !TryParseNumber(parts[1], out var w)
-            || !TryParseNumber(parts[2], out var d))
+        if (!TryParseNumber(match.Groups[1].Value, out var h)
+            || !TryParseNumber(match.Groups[2].Value, out var w)
+            || !TryParseNumber(match.Groups[3].Value, out var d))
         {
             error = "三段均须为有效数字（示例：" + ExampleSpec + "）";
             return false;
@@ -64,7 +66,7 @@ public static class HousingDimensionHelper
         return true;
     }
 
-    /// <summary>规范化为 H*W*D（ASCII *）。解析失败返回 null。</summary>
+    /// <summary>规范化为纯 H*W*D（ASCII *），忽略说明文字。解析失败返回 null。</summary>
     public static string? TryNormalize(string? raw)
     {
         if (!TryParse(raw, out var dim, out _))

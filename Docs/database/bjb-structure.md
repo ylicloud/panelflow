@@ -192,7 +192,7 @@ Level 1 单元行上的 **柜 / 台 / 箱 / 盒** 身份由可空列 `x_ktlx` �
 
 - 树构建：`QuotationController.BuildQuotationPriceViewModelAsync`
 - 结构写回：`QuotationStructureService`
-- 柜内元件 API：`GetCabinetComponents`（12 位、`x_bm` 前缀匹配；显示序：名称 → 去掉「(客)」的型号 → 编码）
+- 柜内元件 API：`GetCabinetComponents`（含 `x_bz`；12 位、`x_bm` 前缀匹配；显示序：普通元件在前，同步壳体尺寸行置底；组内再按 名称 → 去掉「(客)」的型号 → 编码）；字段自动保存含备注 `SaveCabinetComponentFields`
 - 附加费用 API：`GetCabinetAdditionalItems`（8 位、无 12 位子行）
 - 项目元件汇总：`GetProjectComponentSummary`（排除同步壳体尺寸 L3）
 - 零价询价导出：`ExportZeroPriceInquiryExcel`

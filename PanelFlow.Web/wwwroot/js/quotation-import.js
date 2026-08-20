@@ -20,8 +20,10 @@
     const BJB_FIELD_LIMITS = {
         xMc: 50,
         xGgxh: 50,
-        xSccj: 50
+        xSccj: 50,
+        xBz: 300
     };
+    const IMPORT_COLUMN_COUNT = 9;
 
     /**
      * 对齐 SQL Server 非 Unicode <c>char(n)</c>/<c>varchar(n)</c>（中文排序规则）：
@@ -77,7 +79,7 @@
         for (let i = 0; i < safeRows.length; i += 1) {
             const row = Array.isArray(safeRows[i]) ? safeRows[i] : [];
             const cells = [];
-            for (let c = 0; c < 8; c += 1) {
+            for (let c = 0; c < IMPORT_COLUMN_COUNT; c += 1) {
                 cells.push((row[c] ?? "").toString().trim());
             }
             const empty = cells.every((cell) => !cell);
@@ -215,6 +217,7 @@
                 appendLengthError(errors, invalidCells, i, 2, name, BJB_FIELD_LIMITS.xMc, "名称");
                 appendLengthError(errors, invalidCells, i, 3, spec, BJB_FIELD_LIMITS.xGgxh, "规格");
                 appendLengthError(errors, invalidCells, i, 6, row[6] || "", BJB_FIELD_LIMITS.xSccj, "生产厂家");
+                appendLengthError(errors, invalidCells, i, 8, row[8] || "", BJB_FIELD_LIMITS.xBz, "备注");
                 for (let e = beforeLen; e < errors.length; e += 1) {
                     ruleResults.byteLen.pass = false;
                     ruleResults.byteLen.errors.push(errors[e]);
@@ -292,7 +295,7 @@
      * 根据表格行集生成目录预览节点列表。
      *
      * 输入约定（design.md「模块边界与契约」 + requirements 4.2–4.6）：
-     *   - rows: string[][]，元件表格的二维字符串数组（每行 8 列）
+     *   - rows: string[][]，元件表格的二维字符串数组（每行 9 列，含备注）
      *   - 仅处理第 2 列（UnitCode，索引 1）trim 后非空的行；其余行跳过。
      *
      * 输出（纯函数，无副作用）：
@@ -564,7 +567,7 @@
         return;
     }
 
-    const colHeaders = ["序号", "单元号", "名称", "规格", "单价", "数量", "生产厂家", "总价"];
+    const colHeaders = ["序号", "单元号", "名称", "规格", "单价", "数量", "生产厂家", "总价", "备注"];
 
     /**
      * InfoBar 写入（task 10.2）：替换旧版 setMessage(msg, isError)
@@ -599,7 +602,7 @@
      */
     const goToCell = (row1Based, col1Based = 1) => {
         const rowCount = typeof hot.countRows === "function" ? hot.countRows() : 0;
-        const colCount = typeof hot.countCols === "function" ? hot.countCols() : 8;
+        const colCount = typeof hot.countCols === "function" ? hot.countCols() : IMPORT_COLUMN_COUNT;
         const row = Math.max(0, Math.min(rowCount - 1, Math.floor(row1Based) - 1));
         const col = Math.max(0, Math.min(colCount - 1, Math.floor(col1Based) - 1));
         if (rowCount <= 0) {
@@ -789,7 +792,7 @@
         data: [],
         rowHeaders: true,
         colHeaders,
-        columns: Array.from({ length: 8 }, () => ({ type: "text", renderer: errorCellRenderer })),
+        columns: Array.from({ length: IMPORT_COLUMN_COUNT }, () => ({ type: "text", renderer: errorCellRenderer })),
         stretchH: "all",
         width: "100%",
         height: "100%",

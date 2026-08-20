@@ -3,6 +3,7 @@
     var isReadOnly = Model.IsReadOnlyView;
     ViewData["Title"] = isReadOnly ? "报价单详情" : "报价";
     var cabinetComponentsUrl = Url.Action("GetCabinetComponents", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty;
+    var searchCabinetComponentsUrl = Url.Action("SearchCabinetDeviceComponents", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty;
     var projectComponentSummaryUrl = Url.Action("GetProjectComponentSummary", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty;
     var exportZeroPriceInquiryUrl = Url.Action("ExportZeroPriceInquiryExcel", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty;
     var saveProjectSummaryUrl = isReadOnly ? string.Empty : (Url.Action("SaveProjectComponentSummary", "Quotation", new { id = Model.QuotationNo }) ?? string.Empty);
@@ -40,7 +41,7 @@
 <style>
     /* 调整 ↓ 250px 这个数字可改变左右两栏高度：数字越大、两栏越矮（避免页面右侧出现垂直滚动条）。建议 250~320。 */
     .price-workspace { display: flex; gap: 0; height: calc(100vh - 250px); min-height: 360px; overflow: hidden; }
-    .price-tree-pane { width: 32%; min-width: 220px; max-width: 60%; transition: width .15s ease; overflow-y: auto; flex-shrink: 0; }
+    .price-tree-pane { width: 19.2%; min-width: 180px; max-width: 60%; transition: width .15s ease; overflow-y: auto; flex-shrink: 0; }
     .price-tree-pane.is-collapsed { display: none; }
     .price-tree-pane.is-resizing { transition: none; }
     .price-splitter { width: 8px; cursor: col-resize; background: linear-gradient(to right, transparent 2px, #dee2e6 2px, #dee2e6 6px, transparent 6px); user-select: none; flex-shrink: 0; }
@@ -197,8 +198,8 @@
         border: 1px solid #dee2e6;
         flex-shrink: 0;
     }
-    #summary-table-pane > .oa-card { overflow: hidden; }
-    #summary-status-bar { position: relative; z-index: auto; }
+    #cabinet-table-pane > .oa-card { overflow: hidden; }
+    #cabinet-status-bar { position: relative; z-index: auto; }
 </style>
 
 <div class="oa-card mb-2">
@@ -477,6 +478,9 @@ else
                     <span id="current-node-label" class="fw-semibold text-dark">尚未选择</span>
                 </div>
                 <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <button id="cabinet-find-btn" type="button" class="btn btn-sm btn-outline-secondary" title="Ctrl+F">
+                        <i class="bi bi-search me-1"></i>查找
+                    </button>
                     <button id="export-zero-price-inquiry-btn" type="button"
                             class="btn btn-sm btn-outline-success d-none"
                             title="导出单价为 0 的元件（名称/规格/数量），用于供应商询价"
@@ -486,6 +490,22 @@ else
                     </button>
                     <span class="text-muted">合计金额：</span>
                     <span id="current-node-total" class="fw-bold text-primary">¥0.00</span>
+                </div>
+            </div>
+
+            <div id="cabinet-find-panel" class="oa-card oa-fill-find-panel p-2 d-none"
+                 data-search-url="@searchCabinetComponentsUrl"
+                 data-quotation-no="@Model.QuotationNo">
+                <div class="d-flex align-items-center gap-2 mb-1">
+                    <span class="small fw-semibold">查找</span>
+                    <span id="cabinet-find-count" class="small text-muted ms-auto">0/0</span>
+                    <button type="button" class="btn-close btn-sm" id="cabinet-find-close" aria-label="关闭"></button>
+                </div>
+                <div class="input-group input-group-sm">
+                    <input id="cabinet-find-input" type="text" class="form-control"
+                           placeholder="名称/规格/厂家/备注/单价，回车搜索（从当前柜向后）" />
+                    <button id="cabinet-find-prev" type="button" class="btn btn-outline-secondary" title="上一个 Shift+F3">↑</button>
+                    <button id="cabinet-find-next" type="button" class="btn btn-outline-secondary" title="下一个 F3">↓</button>
                 </div>
             </div>
 
@@ -544,8 +564,14 @@ else
                     </form>
                     @if (Model.CanEdit)
                     {
+                        <button id="unlock-cabinet-core-fields-btn" type="button"
+                                class="btn btn-sm btn-outline-secondary d-none"
+                                title="默认名称/规格/数量只读；点此临时允许修改，再点一次重新锁定"
+                                aria-pressed="false">
+                            <i class="bi bi-lock me-1"></i>允许改名称/规格/数量
+                        </button>
                         <span class="small text-muted">
-                            <i class="bi bi-info-circle me-1"></i>名称/规格/数量等字段与单价修改后自动写入；Ctrl/Cmd+单击单价可 ×1.05 加价。末列「采购」只读，客户提供请到汇总视图勾选切换。
+                            <i class="bi bi-info-circle me-1"></i>单价/单位/浮动/厂家/备注可直接改并自动保存；名称/规格/数量默认锁定。Ctrl/Cmd+单击单价可 ×1.05 加价。末列「采购」只读，客户提供请到汇总视图勾选切换。
                         </span>
                     }
                 </div>
@@ -561,7 +587,7 @@ else
                     <i class="bi bi-layers me-1 text-secondary"></i>
                     <span class="text-muted">当前属性：</span>
                     <span id="attr-node-label" class="fw-semibold text-dark">尚未选择</span>
-                    <span id="attr-ktlx-hint" class="small text-muted d-none ms-2">规格为高*宽*深（如 2000*800*600）；点击规格列可查看估算参考价；点击列头可排序；类型可拖填</span>
+                    <span id="attr-ktlx-hint" class="small text-muted d-none ms-2">规格须含高*宽*深（如 2000*800*600，可夹杂「不锈钢…」说明）；同步时抽出纯尺寸到包装；点击规格列可估价；列头可排序；类型可拖填</span>
                 </div>
                 <div class="d-flex align-items-center gap-2 flex-wrap">
                     <span class="text-muted">合计金额：</span>
@@ -569,7 +595,7 @@ else
                     @if (Model.CanEdit && !isReadOnly)
                     {
                         <button id="sync-housing-spec-btn" type="button" class="btn btn-sm btn-outline-primary d-none"
-                                title="确认规格为高*宽*深 → 检查范围 → 规范化分隔符 → 同步到器件下柜/台/箱/盒及包装规格（单价0）"
+                                title="从规格抽出高*宽*深（可夹杂说明）→ 检查范围 → 同步到器件元件；包装只写纯尺寸（单价0）"
                                 data-sync-url="@Url.Action("SyncHousingSpecToCabinetBody", "Quotation")">
                             <i class="bi bi-arrow-left-right me-1"></i>同步壳体尺寸
                         </button>

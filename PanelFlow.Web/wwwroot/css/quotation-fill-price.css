@@ -114,8 +114,8 @@
 }
 
 .price-tree-pane {
-    width: 32%;
-    min-width: 220px;
+    width: 19.2%;
+    min-width: 180px;
     max-width: 60%;
     min-height: 0;
     transition: width 0.15s ease;

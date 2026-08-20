@@ -17,6 +17,9 @@ public class BjbItem
     public string x_sccj { get; set; } = string.Empty;
     public string x_wzdh { get; set; } = string.Empty;
 
+    /// <summary>备注</summary>
+    public string x_bz { get; set; } = string.Empty;
+
     /// <summary>报价基准单价</summary>
     public decimal? x_bjb_dj { get; set; }
 

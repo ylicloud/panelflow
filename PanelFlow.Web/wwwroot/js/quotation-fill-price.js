@@ -18,6 +18,7 @@
     const toggleTreeBtn = document.getElementById("toggle-tree-btn");
     const treeChildrenContainer = document.getElementById("tree-children-container");
     const treeRootNode = document.getElementById("tree-root-node");
+    const priceWorkspace = document.getElementById("price-workspace");
     const saveSummaryBtn = document.getElementById("save-summary-btn"); // 已移除，保留 null 兼容旧代码
     const exportZeroPriceBtn = document.getElementById("export-zero-price-inquiry-btn");
     const exportZeroPriceUrl = (exportZeroPriceBtn?.dataset.exportUrl || "").trim();
@@ -37,6 +38,20 @@
     const colorLegendEl = document.getElementById("color-legend");
     const currentNodeLabelEl = document.getElementById("current-node-label");
     const currentNodeTotalEl = document.getElementById("current-node-total");
+    const cabinetFindBtn = document.getElementById("cabinet-find-btn");
+    const cabinetFindPanel = document.getElementById("cabinet-find-panel");
+    const cabinetFindInput = document.getElementById("cabinet-find-input");
+    const cabinetFindCountEl = document.getElementById("cabinet-find-count");
+    const cabinetFindPrevBtn = document.getElementById("cabinet-find-prev");
+    const cabinetFindNextBtn = document.getElementById("cabinet-find-next");
+    const cabinetFindCloseBtn = document.getElementById("cabinet-find-close");
+    const cabinetSearchUrl = (cabinetFindPanel?.dataset.searchUrl || "").trim();
+    let cabinetFindHits = [];
+    let cabinetFindIndex = -1;
+    let cabinetFindJumpInFlight = false;
+    /** 柜体器件：名称/规格/数量默认只读；点「允许改名称规格数量」后临时可改 */
+    let cabinetCoreFieldsEditable = false;
+    const unlockCabinetCoreFieldsBtn = document.getElementById("unlock-cabinet-core-fields-btn");
     const quotationName = (document.getElementById("tree-root-node")?.textContent || "").trim();
     // fill-progress-dashboard spec / B-T5: 进度看板徽章 + 问题抽屉 DOM
     const fillProgressBadgeEl = document.getElementById("fill-progress-badge");
@@ -55,8 +70,8 @@
     const saveCabinetFieldsUrl = (container.dataset.saveCabinetFieldsUrl || "").trim();
     const cabinetQuotationNo = (container.dataset.quotationNo || "").trim();
 
-    const BASE_HEADERS_8 = ["序号", "名称", "规格", "单位", "单价", "数量", "金额", "报价浮动", "厂家", "采购"];
-    const BASE_HEADERS_9 = ["序号", "名称", "规格", "单位", "单价", "参考价格", "数量", "金额", "报价浮动", "厂家", "采购"];
+    const BASE_HEADERS_8 = ["序号", "名称", "规格", "单位", "单价", "数量", "金额", "报价浮动", "厂家", "采购", "备注"];
+    const BASE_HEADERS_9 = ["序号", "名称", "规格", "单位", "单价", "参考价格", "数量", "金额", "报价浮动", "厂家", "采购", "备注"];
     const ROOT_SUMMARY_HEADERS = ["元件名称", "规格型号", "单价", "合计数量", "金额小计"];
     const ROOT_COL_PRICE = 2;
     const ROOT_COL_QTY = 3;
@@ -102,6 +117,7 @@
     const colPrice = () => 4;
     const colSeq = () => 0;
     const colCgf = () => (isRefColumnMode() ? 10 : 9);
+    const colRemark = () => (isRefColumnMode() ? 11 : 10);
 
     const isCustomerProvidedRow = (row) =>
         !rootSummaryMode && cabinetViewActive && currentRowCgf[row] === 0;
@@ -119,10 +135,31 @@
         if (!cabinetViewActive) {
             return new Set();
         }
-        // Req 13.5: 可编辑字段 - 名称(1), 规格型号(2), 单位(3), 单价(4), 数量, 报价浮动, 厂家
-        return isRefColumnMode()
-            ? new Set([1, 2, 3, 4, 6, 8, 9])
-            : new Set([1, 2, 3, 4, 5, 7, 8]);
+        // 默认可编辑：单位/单价/浮动/厂家/备注；名称/规格/数量需解锁
+        const cols = isRefColumnMode()
+            ? new Set([3, 4, 8, 9, 11])
+            : new Set([3, 4, 7, 8, 10]);
+        if (cabinetCoreFieldsEditable) {
+            cols.add(1);
+            cols.add(2);
+            cols.add(colQty());
+        }
+        return cols;
+    };
+
+    const syncUnlockCabinetCoreFieldsUi = () => {
+        if (!unlockCabinetCoreFieldsBtn) return;
+        const show = !globalReadOnly && cabinetViewActive && !projectSummaryReadOnly && !additionalViewActive;
+        unlockCabinetCoreFieldsBtn.classList.toggle("d-none", !show);
+        unlockCabinetCoreFieldsBtn.classList.toggle("btn-warning", cabinetCoreFieldsEditable);
+        unlockCabinetCoreFieldsBtn.classList.toggle("btn-outline-secondary", !cabinetCoreFieldsEditable);
+        unlockCabinetCoreFieldsBtn.setAttribute(
+            "aria-pressed",
+            cabinetCoreFieldsEditable ? "true" : "false"
+        );
+        unlockCabinetCoreFieldsBtn.innerHTML = cabinetCoreFieldsEditable
+            ? `<i class="bi bi-unlock-fill me-1"></i>正在允许改名称/规格/数量`
+            : `<i class="bi bi-lock me-1"></i>允许改名称/规格/数量`;
     };
 
     const setMessage = (message, isError) => {
@@ -426,7 +463,7 @@
         }
         const rowCount = hot.countRows();
         const newSeq = (rowCount + 1).toString();
-        const colCount = isRefColumnMode() ? 11 : 10;
+        const colCount = isRefColumnMode() ? 12 : 11;
         const emptyRow = new Array(colCount).fill("");
         emptyRow[0] = newSeq; // 序号
         emptyRow[colCgf()] = true;
@@ -486,7 +523,7 @@
     };
 
     /**
-     * 柜体视图：名称/规格/单位/数量/浮动/厂家自动保存（单价仍走 runCabinetPriceSync）。
+     * 柜体视图：名称/规格/单位/数量/浮动/厂家/备注自动保存（单价仍走 runCabinetPriceSync）。
      */
     const saveCabinetComponentFields = async (rowIndexes) => {
         if (globalReadOnly || !saveCabinetFieldsUrl || !cabinetViewActive || !cabinetQuotationNo) {
@@ -511,7 +548,8 @@
                 price: parseDecimalOrZero(row[colPrice()]),
                 qty: parseDecimalOrZero(row[colQty()]),
                 floatRate: parseDecimalOrZero(row[colFloat()]),
-                vendor: (row[colVendor()] ?? "").toString().trim()
+                vendor: (row[colVendor()] ?? "").toString().trim(),
+                remark: (row[colRemark()] ?? "").toString().trim()
             });
         }
         if (items.length === 0) return;
@@ -595,6 +633,7 @@
             saveSummaryBtn.disabled = globalReadOnly || projectSummaryReadOnly || !(summaryMode && summaryDirty);
         }
         syncRefPriceCheckboxUi();
+        syncUnlockCabinetCoreFieldsUi();
     };
 
     /**
@@ -975,7 +1014,7 @@
             return;
         }
         const nine = isRefColumnMode();
-        const n = nine ? 11 : 10;
+        const n = nine ? 12 : 11;
         const headers = nine ? BASE_HEADERS_9 : BASE_HEADERS_8;
         hot.updateSettings({
             colHeaders: headers,
@@ -990,7 +1029,7 @@
         data: [],
         rowHeaders: true,
         colHeaders: BASE_HEADERS_8,
-        columns: Array.from({ length: 10 }, () => ({ type: "text", renderer: errorCellRenderer })),
+        columns: Array.from({ length: 11 }, () => ({ type: "text", renderer: errorCellRenderer })),
         cells: function (row, col) {
             return getCellsMeta(this, row, col);
         },
@@ -1182,7 +1221,8 @@
             calcAmountValue(x.x_dj, x.x_fdds, x.x_sl),
             (x.x_fdds ?? "").toString(),
             (x.x_sccj ?? "").toString(),
-            Number(x.x_cgf ?? x.xCgf ?? 1) !== 0
+            Number(x.x_cgf ?? x.xCgf ?? 1) !== 0,
+            (x.x_bz ?? "").toString()
         ]));
     };
 
@@ -1301,7 +1341,7 @@
             const emptyRefRows = mapped8.map((row) => {
                 const next = row.slice(0, 5);
                 next.push("");
-                next.push(row[5], row[6], row[7], row[8]);
+                next.push(...row.slice(5));
                 return next;
             });
             hot.loadData(emptyRefRows);
@@ -1454,6 +1494,185 @@
             setMessage(message, true);
         }
     };
+
+    const clearCabinetFindHits = () => {
+        cabinetFindHits = [];
+        cabinetFindIndex = -1;
+        if (cabinetFindCountEl) cabinetFindCountEl.textContent = "0/0";
+    };
+
+    const resolveCabinetFindCol = (matchField) => {
+        switch ((matchField || "").toString()) {
+            case "spec": return 2;
+            case "price": return colPrice();
+            case "vendor": return colVendor();
+            case "remark": return colRemark();
+            case "name":
+            default: return 1;
+        }
+    };
+
+    const expandCabinetTreeNode = (unitCode) => {
+        if (!treeChildrenContainer || !unitCode) return;
+        const l1Btn = treeChildrenContainer.querySelector(`button.tree-node-link[data-unit-no="${unitCode}"]`);
+        const li = l1Btn?.closest("li");
+        if (!li) return;
+        const expandBtn = li.querySelector(".tree-expand-btn");
+        const l2List = li.querySelector(".tree-level2-list");
+        if (expandBtn && expandBtn.getAttribute("aria-expanded") !== "true") {
+            expandBtn.setAttribute("aria-expanded", "true");
+            l2List?.classList.remove("tree-level2-collapsed");
+            const icon = expandBtn.querySelector("i");
+            if (icon) icon.className = "bi bi-chevron-down";
+        }
+        // 高亮「器件」二级节点（有下级的那一行）
+        li.querySelectorAll("[data-level2-code]").forEach((btn) => {
+            btn.classList.toggle(
+                "tree-node-link-selected",
+                btn.getAttribute("data-has-children") === "true"
+                    && btn.getAttribute("data-parent-code") === unitCode
+            );
+        });
+    };
+
+    const refreshCabinetFindHits = async () => {
+        const kw = (cabinetFindInput?.value || "").trim();
+        if (!kw || !cabinetSearchUrl) {
+            clearCabinetFindHits();
+            return;
+        }
+        const startUnit = (currentCabinetUnitCode || selectedCabinetCode || "").trim();
+        try {
+            const conn = cabinetSearchUrl.includes("?") ? "&" : "?";
+            const qs = new URLSearchParams({ keyword: kw });
+            if (startUnit) qs.set("startUnitCode", startUnit);
+            const response = await fetch(`${cabinetSearchUrl}${conn}${qs.toString()}`, { method: "GET" });
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok || payload.success === false) {
+                throw new Error(payload.message || "查找失败");
+            }
+            cabinetFindHits = Array.isArray(payload.hits) ? payload.hits : [];
+            cabinetFindIndex = cabinetFindHits.length > 0 ? 0 : -1;
+            if (cabinetFindCountEl) {
+                cabinetFindCountEl.textContent = cabinetFindHits.length
+                    ? `${cabinetFindIndex + 1}/${cabinetFindHits.length}`
+                    : "0/0";
+            }
+            if (cabinetFindIndex >= 0) {
+                // 回车搜索后定位首条，但焦点留在查找框，避免继续输入覆盖单元格
+                await jumpToCabinetFind(cabinetFindIndex, { keepFindFocus: true, selectCell: true });
+            } else {
+                setMessage(`未找到「${kw}」（从当前柜向后）`, true);
+            }
+        } catch (error) {
+            clearCabinetFindHits();
+            setMessage(error instanceof Error ? error.message : "查找失败", true);
+        }
+    };
+
+    /**
+     * @param {number} idx
+     * @param {{ keepFindFocus?: boolean, selectCell?: boolean }} [options]
+     */
+    const jumpToCabinetFind = async (idx, options = {}) => {
+        if (cabinetFindHits.length === 0 || cabinetFindJumpInFlight) return;
+        const keepFindFocus = options.keepFindFocus === true
+            || (cabinetFindPanel && !cabinetFindPanel.classList.contains("d-none"));
+        const doSelect = options.selectCell !== false;
+        cabinetFindIndex = ((idx % cabinetFindHits.length) + cabinetFindHits.length) % cabinetFindHits.length;
+        const hit = cabinetFindHits[cabinetFindIndex];
+        if (!hit) return;
+
+        const unitCode = (hit.unitCode || hit.UnitCode || "").toString().trim();
+        const code = (hit.code || hit.Code || "").toString().trim();
+        const matchField = (hit.matchField || hit.MatchField || "name").toString();
+        if (!unitCode || !code) return;
+
+        cabinetFindJumpInFlight = true;
+        try {
+            if (currentCabinetUnitCode !== unitCode || !cabinetViewActive || additionalViewActive) {
+                await loadCabinetComponents(unitCode);
+            }
+            expandCabinetTreeNode(unitCode);
+
+            let row = currentRowCodes.findIndex((c) => (c || "").toString().trim() === code);
+            if (row < 0 && Number.isFinite(hit.rowIndex)) {
+                row = Number(hit.rowIndex);
+            }
+            if (row < 0 || row >= hot.countRows()) {
+                setMessage(`已定位到柜 ${unitCode}，但未找到元件行`, true);
+                return;
+            }
+
+            const col = resolveCabinetFindCol(matchField);
+            hot.scrollViewportTo(row, col);
+            if (doSelect) {
+                hot.selectCell(row, col);
+            }
+            if (cabinetFindCountEl) {
+                cabinetFindCountEl.textContent = `${cabinetFindIndex + 1}/${cabinetFindHits.length}`;
+            }
+            const cabName = (hit.unitName || hit.UnitName || unitCode).toString();
+            setMessage(`查找：${cabinetFindIndex + 1}/${cabinetFindHits.length} → ${cabName}（${unitCode}）`, false);
+            if (keepFindFocus) {
+                const refocus = () => cabinetFindInput?.focus({ preventScroll: true });
+                requestAnimationFrame(refocus);
+                setTimeout(refocus, 0);
+                setTimeout(refocus, 50);
+            }
+        } finally {
+            cabinetFindJumpInFlight = false;
+        }
+    };
+
+    const openCabinetFindPanel = () => {
+        cabinetFindPanel?.classList.remove("d-none");
+        cabinetFindInput?.focus();
+        cabinetFindInput?.select();
+    };
+
+    const closeCabinetFindPanel = () => {
+        cabinetFindPanel?.classList.add("d-none");
+        clearCabinetFindHits();
+    };
+
+    cabinetFindBtn?.addEventListener("click", openCabinetFindPanel);
+    cabinetFindCloseBtn?.addEventListener("click", closeCabinetFindPanel);
+    cabinetFindInput?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            // 回车才搜索；Shift+Enter 在已有结果中上一个
+            if (e.shiftKey && cabinetFindHits.length > 0) {
+                jumpToCabinetFind(cabinetFindIndex - 1).catch(() => { });
+            } else {
+                refreshCabinetFindHits().catch(() => { });
+            }
+        } else if (e.key === "Escape") {
+            e.preventDefault();
+            closeCabinetFindPanel();
+        }
+    });
+    cabinetFindPrevBtn?.addEventListener("click", () => {
+        jumpToCabinetFind(cabinetFindIndex - 1).catch(() => { });
+    });
+    cabinetFindNextBtn?.addEventListener("click", () => {
+        jumpToCabinetFind(cabinetFindIndex + 1).catch(() => { });
+    });
+
+    unlockCabinetCoreFieldsBtn?.addEventListener("click", () => {
+        if (globalReadOnly) return;
+        cabinetCoreFieldsEditable = !cabinetCoreFieldsEditable;
+        syncUnlockCabinetCoreFieldsUi();
+        // 刷新 cells 只读态
+        applyHotColumnLayout();
+        hot.render();
+        setMessage(
+            cabinetCoreFieldsEditable
+                ? "已临时允许修改名称、规格、数量；改完后建议再点一次锁定。"
+                : "已锁定名称、规格、数量（只读）。",
+            false
+        );
+    });
 
     const loadProjectComponentSummary = async () => {
         if (!projectSummaryUrl) {
@@ -1843,7 +2062,31 @@
     }
 
     document.addEventListener("keydown", (event) => {
+        const inCabinetView = !priceWorkspace
+            || (!priceWorkspace.classList.contains("view-mode-attr")
+                && !priceWorkspace.classList.contains("view-mode-summary"));
+        const mod = event.ctrlKey || event.metaKey;
+        if (inCabinetView && mod && (event.key === "f" || event.key === "F")) {
+            const tag = (event.target?.tagName || "").toLowerCase();
+            // 已在其它输入框中则不抢 Ctrl+F（查找框自身除外）
+            if (tag === "input" || tag === "textarea") {
+                if (event.target !== cabinetFindInput) return;
+            }
+            event.preventDefault();
+            openCabinetFindPanel();
+            return;
+        }
+        if (inCabinetView && event.key === "F3"
+            && cabinetFindPanel && !cabinetFindPanel.classList.contains("d-none")) {
+            event.preventDefault();
+            jumpToCabinetFind(event.shiftKey ? cabinetFindIndex - 1 : cabinetFindIndex + 1).catch(() => { });
+            return;
+        }
         if (event.key !== "Escape") {
+            return;
+        }
+        if (cabinetFindPanel && !cabinetFindPanel.classList.contains("d-none")) {
+            closeCabinetFindPanel();
             return;
         }
         if (componentUsageDrawerEl && !componentUsageDrawerEl.classList.contains("d-none")) {
@@ -2220,7 +2463,7 @@
         }
         if (!cabinetViewActive) return;
 
-        const fieldSaveCols = new Set([1, 2, 3, colQty(), colFloat(), colVendor()]);
+        const fieldSaveCols = new Set([1, 2, 3, colQty(), colFloat(), colVendor(), colRemark()]);
         const triggerCols = new Set([colPrice(), colQty(), colFloat()]);
         const rowsToRecalc = new Set();
         const rowsToFieldSave = new Set();
@@ -2996,7 +3239,6 @@
     const attrTablePane = document.getElementById("attr-table-pane");
     const attrTreePane = document.getElementById("attr-tree-pane");
     const cabinetTreePane = document.getElementById("price-tree-pane");
-    const priceWorkspace = document.getElementById("price-workspace");
     const hotContainerEl = document.getElementById("hot-container");
 
     const setViewToggleActive = (mode) => {
@@ -3434,17 +3676,21 @@
         dMin: 100, dMax: 800
     };
 
-    /** 解析壳体规格：高*宽*深；分隔符 x/X/×/＊/* 与空白。失败返回 null。 */
+    /** 解析壳体规格：从原文抽取高*宽*深（可夹杂汉字/括号说明；多组只取第一组）；分隔符 x/X/×/＊/*。 */
     const parseHousingDimension = (raw) => {
         const original = (raw == null ? "" : String(raw)).trim();
         if (!original) return { ok: false, error: "规格为空" };
-        let s = original.replace(/\s+/g, "");
-        s = s.replace(/[xX×＊*]+/g, "*").replace(/^\*+|\*+$/g, "");
-        const parts = s.split("*").filter((p) => p.length > 0);
-        if (parts.length !== 3) {
-            return { ok: false, error: `须为高*宽*深三段数字（示例：${HOUSING_DIM.example}）` };
+        // 无 g 标志：match 只取从左起第一组尺寸
+        const m = original.match(
+            /(\d+(?:\.\d+)?)\s*[xX×＊*]+\s*(\d+(?:\.\d+)?)\s*[xX×＊*]+\s*(\d+(?:\.\d+)?)/
+        );
+        if (!m) {
+            return {
+                ok: false,
+                error: `须包含高*宽*深三段数字（示例：${HOUSING_DIM.example}；可夹杂说明如「不锈钢2200*1000*800」）`
+            };
         }
-        const nums = parts.map((p) => Number(p));
+        const nums = [Number(m[1]), Number(m[2]), Number(m[3])];
         if (nums.some((n) => !Number.isFinite(n))) {
             return { ok: false, error: `三段均须为有效数字（示例：${HOUSING_DIM.example}）` };
         }
@@ -3824,11 +4070,12 @@
             }
 
             if (!confirm(
-                "请确认：壳体「规格型号」按 高*宽*深（H*W*D）填写。\n"
-                + `示例：${HOUSING_DIM.example}\n\n`
-                + "将检查格式与尺寸范围，规范化分隔符为 *，并同步到：\n"
+                "请确认：壳体「规格型号」须包含高*宽*深（H*W*D）。\n"
+                + `示例：${HOUSING_DIM.example}；也可写「不锈钢2200*1000*800」等夹杂说明。\n`
+                + "若有多组尺寸（如「2200*800*800, 柜顶箱 400*400*400」），只取第一组。\n\n"
+                + "将抽出纯尺寸并检查范围，同步到：\n"
                 + "1）各柜器件下的壳体尺寸元件（名称如 [柜]+单元名，单价为 0）\n"
-                + "2）各柜「包装」属性的规格型号\n"
+                + "2）各柜「包装」属性：只写纯尺寸（如 2200*1000*800），便于算包装费\n"
                 + "是否继续？"
             )) {
                 return;
