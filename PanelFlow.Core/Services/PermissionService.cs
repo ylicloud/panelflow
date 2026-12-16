@@ -7,9 +7,9 @@ namespace PanelFlow.Core.Services;
 /// 基于静态配置的角色菜单权限服务。
 /// 菜单结构按业务流程顺序排列，后期可改为数据库驱动。
 /// </summary>
-public class PermissionService : IPermissionService
+public class PermissionService(bool quickQuoteEnabled = false) : IPermissionService
 {
-    private static readonly List<MenuItemModel> _allMenus = BuildAllMenus();
+    private readonly List<MenuItemModel> _allMenus = BuildAllMenus(quickQuoteEnabled);
 
     public List<MenuItemModel> GetMenusForRole(string roleName)
     {
@@ -74,7 +74,7 @@ public class PermissionService : IPermissionService
         return false;
     }
 
-    private static List<MenuItemModel> BuildAllMenus()
+    private static List<MenuItemModel> BuildAllMenus(bool quickQuoteEnabled)
     {
         var admin = new[] { RoleNames.Admin };
         var quoterRoles = new[] { RoleNames.Admin, RoleNames.Quoter, RoleNames.ProductionManager };
@@ -98,6 +98,11 @@ public class PermissionService : IPermissionService
                 [
                     new() { Title = "报价单", Icon = "bi-file-text", Url = "/Quotation/Index",
                         AllowedRoles = [.. quoterRoles] },
+                    .. (quickQuoteEnabled ? new[] { new MenuItemModel
+                    {
+                        Title = "快速报价", Icon = "bi-lightning-charge", Url = "/QuickQuote/Index",
+                        AllowedRoles = [RoleNames.Admin, RoleNames.Quoter]
+                    } } : Array.Empty<MenuItemModel>()),
                     new() { Title = "报价单结构维护", Icon = "bi-diagram-3", Url = "/Quotation/StructureMaintain",
                         AllowedRoles = [.. quoterRoles] },
                     new() { Title = "Excel合并", Icon = "bi-files", Url = "/Quotation/MergeExcel",

@@ -1,0 +1,116 @@
+.oa-main:has(.oa-qq) { min-width: 0; }
+.oa-qq {
+    --qq-ink: #193345;
+    --qq-muted: #546779;
+    --qq-line: #dbe4eb;
+    --qq-brand: #076f68;
+    color: var(--qq-ink);
+    font-size: .9rem;
+    overflow-wrap: anywhere;
+    max-width: 1650px;
+    margin: auto;
+}
+.oa-qq [hidden] { display: none; }
+.oa-qq h1, .oa-qq h2, .oa-qq h3 { font-weight: 650; margin: 0; letter-spacing: .01em; }
+.oa-qq h1 { font-size: 1.45rem; }
+.oa-qq h2 { font-size: 1.07rem; }
+.oa-qq h3 { font-size: 1rem; margin: 1rem 0 .5rem; }
+.oa-qq small { display: block; color: var(--qq-muted); line-height: 1.6; margin-top: 3px; }
+.oa-qq p { margin: .4rem 0; }
+.oa-qq .oa-card { min-width: 0; border: 1px solid var(--qq-line); box-shadow: 0 2px 5px #16365006; }
+.oa-qq-bar, .oa-qq-actions, .oa-qq-item, .oa-qq-upload {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .8rem;
+}
+.oa-qq-bar, .oa-qq-upload { margin-bottom: 1rem; }
+.oa-qq-actions { gap: .45rem; margin: .5rem 0; justify-content: flex-start; }
+.oa-qq-upload { border-top: 3px solid var(--qq-brand); padding: 1.6rem; }
+.oa-qq-upload > i { font-size: 2rem; color: var(--qq-brand); background: #e8f6f2; padding: .6rem 1rem; border-radius: .8rem; }
+.oa-qq-upload > div:first-of-type, .oa-qq-item > div:first-child { flex: 1 1 230px; }
+.oa-qq-item { border-bottom: 1px solid var(--qq-line); padding: .85rem 0; }
+.oa-qq-item:last-child { border-bottom: 0; }
+.oa-qq button, .oa-qq input:not([type=checkbox]), .oa-qq select {
+    min-height: 35px;
+    max-width: 100%;
+    min-width: 0;
+    padding: .38rem .68rem;
+    color: var(--qq-ink);
+    border: 1px solid #c6d3dd;
+    background: white;
+    border-radius: .45rem;
+    font: inherit;
+}
+.oa-qq input[type=checkbox] { width: 1rem; height: 1rem; vertical-align: middle; accent-color: var(--qq-brand); }
+.oa-qq button { font-weight: 550; }
+.oa-qq button:disabled { opacity: .6; }
+.oa-qq button:enabled:hover, .oa-qq .oa-qq-active { border-color: var(--qq-brand); background: #e5f6f2; color: #075e57; }
+.oa-qq button.oa-qq-primary, .oa-qq button.oa-qq-primary:hover { background: var(--qq-brand); color: white; border-color: var(--qq-brand); }
+.oa-qq button.oa-qq-primary:hover { background: #005e56; }
+.oa-qq :focus-visible { outline: 3px solid #29a2c9; outline-offset: 2px; }
+.oa-qq[aria-busy=true] { cursor: progress; }
+.oa-qq[aria-busy=true] :is(button,input,select) { pointer-events: none; }
+.oa-qq-note, .oa-qq-warn, .oa-qq [role=alert], #qqProgress {
+    display: block;
+    border-radius: .5rem;
+    margin: .85rem 0;
+    padding: .75rem 1rem;
+    background: #eef6fc;
+    color: #255276;
+}
+.oa-qq .oa-qq-warn { color: #79440a; background: #fff5db; }
+.oa-qq [role=alert] { background: #ffefee; color: #98241d; position: sticky; top: 60px; z-index: 2; }
+.oa-qq [role=alert][hidden] { display: none; }
+#qqProgress { position: sticky; top: 58px; z-index: 3; background: #e4f6f2; color: #075e57; }
+#qqProgress progress { display: block; width: 100%; accent-color: var(--qq-brand); }
+#qqProgress[hidden] { display: none; }
+#qqSteps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .5rem; margin-bottom: 1rem; }
+#qqSteps button { text-align: left; padding: .75rem; }
+#qqSteps .oa-qq-active { box-shadow: inset 0 -3px var(--qq-brand); }
+.oa-qq-layout { display: grid; grid-template-columns: minmax(210px, 22%) minmax(0, 1fr); align-items: start; gap: 1rem; }
+.oa-qq-layout aside { padding: 1rem; position: sticky; top: 65px; }
+#qqFilters > * { width: 100%; }
+#qqTree { max-height: 58vh; overflow: auto; }
+#qqTree details, .oa-qq-unit { padding: .65rem 0; border-top: 1px solid var(--qq-line); }
+#qqTree button { display: block; width: 100%; text-align: left; border-color: transparent; font-size: .82rem; }
+.oa-qq summary { cursor: pointer; font-weight: 600; }
+.oa-qq details.oa-qq-warn[open] { max-height: 15rem; overflow: auto; }
+.oa-qq-warn button { margin: .3rem .4rem .3rem 0; }
+.oa-qq-unit, .oa-qq-form, .oa-qq-stats { display: grid; gap: .65rem; align-items: end; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); }
+.oa-qq-unit { grid-template-columns: 1.6fr 1.1fr .85fr 1fr 1.15fr; }
+.oa-qq label { font-size: .84rem; min-width: 0; }
+.oa-qq label :is(select, input:not([type=checkbox])) { display: block; width: 100%; margin-top: .2rem; }
+.oa-qq-stats { grid-template-columns: repeat(auto-fit, minmax(85px, 1fr)); margin-bottom: 1rem; }
+.oa-qq-stats div { border-radius: .5rem; background: #f1f6f9; padding: .7rem; }
+.oa-qq-stats b { display: block; font-size: 1.3rem; font-variant-numeric: tabular-nums; }
+.oa-qq-scroll { overflow: auto; max-height: 55vh; margin: .6rem 0; }
+.oa-qq table { width: 100%; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.oa-qq th, .oa-qq td { padding: .55rem; min-width: 5.5rem; border-bottom: 1px solid var(--qq-line); }
+.oa-qq th { background: #f1f6f9; position: sticky; top: 0; }
+.oa-qq td button { text-align: left; padding: .3rem; color: var(--qq-brand); font-size: .8rem; }
+.oa-qq footer { margin-top: .9rem; position: sticky; bottom: 0; background: white; border: 1px solid var(--qq-line); border-radius: .7rem; padding: .5rem 1rem; box-shadow: 0 -3px 12px #1933450a; }
+.oa-qq dialog { width: min(860px, 96vw); max-height: 90vh; border: 0; border-radius: .8rem; padding: 1.3rem; color: inherit; }
+.oa-qq dialog::backdrop { background: #11243482; }
+#qqDialogBody > label { display: block; margin: .65rem 0; }
+#qqDialogActions { justify-content: flex-end; margin-top: 1rem; }
+#qqTargets select { flex: 1 1 180px; }
+#qqTargets input { width: 9rem; }
+@media (max-width: 1200px) {
+    .oa-qq-unit { grid-template-columns: 1fr 1fr; }
+    .oa-qq-unit > div { grid-column: 1 / -1; }
+    #qqSteps { grid-template-columns: repeat(3, 1fr); }
+}
+@media (max-width: 960px) {
+    .oa-qq-layout { grid-template-columns: minmax(0, 1fr); }
+    .oa-qq-layout aside { position: static; }
+    #qqTree { max-height: 10rem; }
+    #qqFilters > * { flex: 1; }
+}
+@media (max-width: 600px) {
+    #qqSteps { grid-template-columns: repeat(2, 1fr); }
+    .oa-qq footer { position: static; }
+    .oa-qq-unit { grid-template-columns: 1fr; }
+    .oa-qq dialog, .oa-qq .oa-card { padding: .85rem; }
+}

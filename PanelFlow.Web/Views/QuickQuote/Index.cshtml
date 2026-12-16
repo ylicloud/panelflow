@@ -1,0 +1,71 @@
+@model QuickQuotePage
+@{
+    ViewData["Title"] = ViewData["BreadcrumbTitle"] = "快速报价";
+}
+<link rel="stylesheet" href="~/css/quick-quote.css" asp-append-version="true" />
+<div class="oa-qq" id="quickQuote" data-url="@Url.Content("~/QuickQuote/")"
+     data-count="@Model.MaxFiles" data-file="@Model.MaxFileBytes" data-batch="@Model.MaxBatchBytes">
+    @Html.AntiForgeryToken()
+    <header class="oa-qq-bar">
+        <div>
+            <h1 id="qqTitle">我的快速报价</h1>
+            <small id="qqSubtitle">Excel 清单核对 · 草稿不占正式方案号</small>
+        </div>
+        <div class="oa-qq-actions">
+            <button type="button" data-action="home" hidden><i class="bi bi-arrow-left"></i> 我的草稿</button>
+            <button type="button" data-action="refresh"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+        </div>
+    </header>
+    <div role="alert" id="qqError" hidden></div>
+    <div role="status" aria-live="polite" id="qqProgress" hidden>
+        <span></span><progress value="0" max="1"></progress>
+    </div>
+    <section id="qqHome">
+        <div class="oa-qq-upload oa-card">
+            <i class="bi bi-file-earmark-spreadsheet" aria-hidden="true"></i>
+            <div>
+                <h2>从客户清单新建草稿</h2>
+                <p>可混选单页、多页 Excel，自动逐份识别。仅处理 .xls 和 .xlsx，忽略临时文件。</p>
+                <small>每批最多 @Model.MaxFiles 份 · 单份 @(Model.MaxFileBytes / 1048576) MB · 合计 @(Model.MaxBatchBytes / 1048576) MB</small>
+            </div>
+            <div class="oa-qq-actions">
+                <button type="button" class="oa-qq-primary" data-action="files"><i class="bi bi-plus-lg"></i> 选择文件</button>
+                <button type="button" data-action="folder"><i class="bi bi-folder2-open"></i> 选择文件夹</button>
+            </div>
+            <input type="file" multiple accept=".xls,.xlsx" id="qqFiles" hidden />
+            <input type="file" multiple webkitdirectory id="qqFolder" hidden />
+        </div>
+        <section class="oa-card">
+            <h2>最近更新</h2>
+            <div id="qqList">正在读取本人草稿…</div>
+        </section>
+    </section>
+    <section id="qqWork" hidden>
+        <nav id="qqSteps" aria-label="清单处理步骤"></nav>
+        <div class="oa-qq-layout">
+            <aside class="oa-card">
+                <h2>原件目录</h2>
+                <div id="qqFilters" class="oa-qq-actions"></div>
+                <div id="qqTree"></div>
+            </aside>
+            <section class="oa-card" id="qqBody"></section>
+        </div>
+        <footer class="oa-qq-bar" id="qqFooter"></footer>
+    </section>
+    <input type="file" id="qqSingle" accept=".xls,.xlsx" hidden />
+    <dialog id="qqDialog" aria-labelledby="qqDialogTitle">
+        <div class="oa-qq-bar">
+            <h2 id="qqDialogTitle"></h2>
+            <button type="button" data-action="close" aria-label="关闭"><i class="bi bi-x-lg"></i></button>
+        </div>
+        <div id="qqDialogBody"></div>
+        <div id="qqDialogError" role="alert" hidden></div>
+        <div class="oa-qq-actions" id="qqDialogActions"></div>
+    </dialog>
+    <noscript>请启用 JavaScript 使用快速报价。</noscript>
+</div>
+@section Scripts {
+    <script src="~/js/quick-quote-rules.js" asp-append-version="true"></script>
+    <script src="~/js/quick-quote-review.js" asp-append-version="true"></script>
+    <script src="~/js/quick-quote.js" asp-append-version="true"></script>
+}

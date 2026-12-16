@@ -7,6 +7,12 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.5" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.5" />
+    <PackageReference Include="NPOI" Version="2.8.0" />
+    <!-- NPOI 排除了 SkiaSharp 运行时资产；自定义数字格式预览需要显式引用。 -->
+    <PackageReference Include="SkiaSharp" Version="3.119.2" />
+    <!-- NPOI 传递引用的旧版 XML 和 Git 组件不用于本次新增的扫描环境。 -->
+    <PackageReference Include="System.Security.Cryptography.Xml" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Build.Tasks.Git" Version="10.0.405" ExcludeAssets="all" />
     <PackageReference Include="QuestPDF" Version="2025.12.3" />
   </ItemGroup>
 
@@ -14,6 +20,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <AcceptNPOIOSMFLicense>true</AcceptNPOIOSMFLicense>
   </PropertyGroup>
 
 </Project>

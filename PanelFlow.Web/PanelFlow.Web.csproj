@@ -27,8 +27,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AcceptNPOIOSMFLicense>true</AcceptNPOIOSMFLicense>
     <!-- 发布版本：与 wwwroot/data/releases.json 最新一条 version 保持一致 -->
-    <Version>1.10.0</Version>
-    <InformationalVersion>1.10.0+20260820</InformationalVersion>
+    <Version>1.11.0</Version>
+    <InformationalVersion>1.11.0+20261215</InformationalVersion>
     <!-- NU1510：CodePages 已在共享框架中，引用仅为 Ubuntu 显式依赖，不阻止还原/运行 -->
     <NoWarn>$(NoWarn);NU1510</NoWarn>
     <!-- 本地开发用 dotnet user-secrets 存放 ConnectionStrings:DefaultConnection，勿把真实密码提交到 Git -->

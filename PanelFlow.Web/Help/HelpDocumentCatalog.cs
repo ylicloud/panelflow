@@ -22,6 +22,7 @@ public static class HelpDocumentCatalog
         ["07-formal-summary"] = "07-formal-summary.md",
         ["08-contract"] = "08-contract.md",
         ["09-master-data"] = "09-master-data.md",
+        ["10-quick-quote"] = "10-quick-quote.md",
         ["faq"] = "faq.md",
         ["重要须知-报价员"] = "重要须知-报价员.md",
     };
@@ -56,6 +57,10 @@ public static class HelpDocumentCatalog
             || c.Equals("PriceHistory", StringComparison.OrdinalIgnoreCase)
             || c.Equals("SysAdmin", StringComparison.OrdinalIgnoreCase))
             return "09-master-data";
+
+        if (c.Equals("QuickQuote", StringComparison.OrdinalIgnoreCase)
+            && a.Equals("Index", StringComparison.OrdinalIgnoreCase))
+            return "10-quick-quote";
 
         if (c.Equals("Quotation", StringComparison.OrdinalIgnoreCase))
         {
@@ -108,6 +113,7 @@ public static class HelpDocumentCatalog
         ("07-formal-summary", "正式汇总"),
         ("08-contract", "制造合同"),
         ("09-master-data", "基础数据"),
+        ("10-quick-quote", "快速报价：核对工作台"),
         (FaqDocId, "常见问题"),
         (ImportantNoticesDocId, "重要须知"),
     ];

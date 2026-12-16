@@ -19,8 +19,8 @@ REM ============================================================================
 chcp 65001 >nul
 
 set DB_NAME=DKZX_MIS_MSSQL
-set BAK_FILE=%~dp0DKZX_MIS_MSSQL_FULL_20260522_212133.bak
-set SERVER=WINCC02
+set BAK_FILE=D:\repos\DKZX_MIS_MSSQL_FULL_20261213_020001.bak
+set SERVER=.
 
 echo.
 echo === SQL Server 数据库还原脚本 (WINCC02) ===

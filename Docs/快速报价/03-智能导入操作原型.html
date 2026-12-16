@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>PanelFlow · 智能导入操作原型</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f5f7;color:#193244;font:15px/1.6 "Microsoft YaHei",system-ui,sans-serif}
+header{background:#112e41;color:white}
+header>div,main{max-width:1220px;margin:auto;padding:18px 24px}
+header>div,.bar,footer,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header b{font-size:18px;letter-spacing:.5px}header span{color:#c4e6e6;font-size:13px}
+h1,h2,h3,p{margin:0 0 10px}h1{font-size:25px}h2{font-size:20px}h3{font-size:16px}
+small,.sub{font-size:13px;color:#526a7b}small{display:block}
+button,input,select{font:inherit;border:1px solid #becfd9;background:white;color:inherit;padding:8px 13px;border-radius:7px;max-width:100%}
+button{cursor:pointer;font-weight:600}button:enabled:hover{border-color:#07766b;background:#edf9f6}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #219cbb;outline-offset:2px}
+button:disabled{cursor:not-allowed;opacity:.52}
+button.primary,button.primary:enabled:hover{background:#066e66;color:white;border-color:#066e66}
+.bar{margin:6px 0 16px}.bar h1{margin:0}
+.steps{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-bottom:18px}
+.steps button{text-align:left;padding:12px;border:1px solid #d7e2e7}
+.steps .here{border-color:#087e73;background:#e4f6f2;box-shadow:inset 0 -3px #087e73}
+.steps .done small,.ok{color:#08695e}
+.work{display:grid;grid-template-columns:245px minmax(0,1fr);gap:16px;align-items:start}
+aside,article,.card{background:white;border:1px solid #dbe4eb;border-radius:12px;padding:20px;min-width:0}
+article{padding:24px}aside{padding:16px}aside button{display:block;width:100%;text-align:left;margin:7px 0}
+.selected{background:#e4f6f2;border-color:#168778}
+.eyebrow{font-weight:bold;color:#087368;font-size:13px;margin-bottom:6px}
+.stats{display:flex;flex-wrap:wrap;gap:12px;margin:17px 0}
+.stats div{flex:1 1 100px;background:#f2f6f8;border-radius:8px;padding:12px 15px}
+.stats b{font-size:22px;display:block}
+.note,.warn{padding:12px 15px;border-radius:7px;background:#edf6fc;margin:14px 0}
+.warn{background:#fff4db;color:#804708}
+.card{margin:14px 0;padding:16px}.card:last-child{margin-bottom:0}
+.line{justify-content:flex-start}.line label{display:grid;gap:4px;font-size:14px}
+.row{display:grid;grid-template-columns:minmax(180px,1.5fr) minmax(110px,1fr) minmax(120px,1fr);gap:12px;align-items:center;padding:13px 0;border-top:1px solid #e1e9ee}
+.row>div{overflow-wrap:anywhere}.row input,.row select{width:100%}
+.row label{font-size:13px;color:#435e70}
+footer{margin-top:24px;padding-top:16px;border-top:1px solid #dbe4eb}
+.path{overflow-wrap:anywhere;padding:10px 0;border-bottom:1px solid #e7edf0}
+progress{width:100%;accent-color:#087368;height:16px}
+details{margin:15px 0}summary{cursor:pointer;font-weight:bold}
+#message{font-size:14px;margin-top:12px;color:#075e56}
+@media(max-width:850px){.steps{grid-template-columns:repeat(3,1fr)}.work{grid-template-columns:1fr}aside{order:2}.row{grid-template-columns:repeat(2,minmax(0,1fr))}.row>div:first-child{grid-column:1/-1}}
+@media(max-width:520px){header>div,main,article{padding:13px}.steps{grid-template-columns:repeat(2,1fr)}.steps button{padding:8px}.bar h1{font-size:21px}.row{grid-template-columns:1fr}button{font-size:14px}}
+</style>
+</head>
+<body>
+<header><div><b>PanelFlow　/　快速报价</b><span>离线交互原型 · 使用模拟数据，不上传文件、不写库，刷新即重置</span></div></header>
+<main>
+  <div class="bar">
+    <h1>智能导入</h1>
+    <div class="line">
+      <label for="scenario">评审场景</label>
+      <select id="scenario">
+        <option value="mixed">多项目 · 同页多柜与异常</option>
+        <option value="normal">普通项目 · 无异常</option>
+      </select>
+      <button id="reset">重新演示</button>
+    </div>
+  </div>
+  <nav id="steps" class="steps" aria-label="导入步骤"></nav>
+  <div class="work">
+    <aside id="tree" aria-label="资料与草稿"></aside>
+    <article id="panel" aria-label="当前步骤"></article>
+  </div>
+  <div role="status" id="message"></div>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const labels = ['选择文件','自动识别','核对控制柜','核对元件','确认清单','转入报价单'];
+const projects = ['方坯','板坯'];
+const esc = v => String(v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const disabled = b => b ? ' disabled' : '';
+const button = (label, action, off=false, cls='') =>
+  `<button class="${cls}" data-action="${action}"${disabled(off)}>${label}</button>`;
+const options = (values,selected) => values.map(([value,title]) =>
+  `<option value="${esc(value)}"${value===selected?' selected':''}>${esc(title)}</option>`).join('');
+const stats = pairs => `<div class="stats">${pairs.map(([k,v])=>`<div><small>${k}</small><b>${esc(v)}</b></div>`).join('')}</div>`;
+let mixed, rows, drafts, active, step, mode, scanned, timer, filter, loadError;
+function fresh(title){
+  return {title, completed:2, stale:0, customer:'', number:'', confirmed:false, sent:false, version:1};
+}
+function reset(){
+  clearTimeout(timer);
+  mixed=$('scenario').value==='mixed';
+  // 仅为说明交互构造的数据，不是客户原件的核对结论。
+  const source=mixed ? [
+    [0,2,'P01','断路器','C16 2P',2,'buy'],
+    [0,3,'P01','接触器','AC 220V',1,'buy'],
+    [0,4,'','端子','UT 2.5',10,'buy'],
+    [0,5,'P02','电源','24V 5A',1,'buy'],
+    [0,6,'P02','中间继电器','DC 24V（提供件）',2,''],
+    [1,2,'P01','断路器','C16 2P',2,'buy'],
+    [1,3,'P01','接触器','AC 220V',1,'buy']
+  ] : [[0,2,'P01','断路器','C16 2P',2,'buy'],[0,3,'P01','端子','UT 2.5',10,'buy']];
+  rows=source.map(([project,line,cab,name,spec,qty,kind],id)=>
+    ({id,project,line,cab,originalCab:cab,name,spec,qty,kind,originalQty:qty}));
+  drafts=mixed ? projects.map(fresh) : [fresh('方坯')];
+  mode=mixed?'split':'single'; active=0; step=0; scanned=false; filter=false; loadError=false;
+  render();
+}
+const draft=()=>drafts[active];
+const current=()=>rows.filter(r=>mode==='joint'||r.project===active);
+const cabinet=r=>r.cab && (mode==='joint'?projects[r.project]+' · ':'')+r.cab;
+const problem=r=>!r.kind||!Number.isSafeInteger(r.qty)||r.qty<=0;
+const anySent=()=>drafts.some(d=>d.sent);
+function issueCount(i){
+  if(i===2) return current().filter(r=>!r.cab).length;
+  if(i===3) return current().filter(problem).length;
+  return 0;
+}
+function goto(i){
+  step=i; filter=false; render();
+}
+function changeGrouping(next){
+  if(anySent()||next===mode) return;
+  if(drafts.some(d=>d.completed>2 || d.number || d.customer) &&
+     !confirm('改变分单方式后，保留行修正，需重新核对所有草稿并补充抬头。继续吗？')) return render();
+  mode=next; active=0;
+  drafts=mode==='joint'?[fresh('方坯 + 板坯')]:projects.map(fresh);
+  goto(2);
+}
+function startScan(fail){
+  clearTimeout(timer);
+  step=1; scanned=false; loadError=false; render();
+  timer=setTimeout(()=>{
+    if(fail){loadError=true;render();return;}
+    scanned=true;
+    if(step===1) goto(2); else render();
+  },850);
+}
+function updateRow(id,field,value){
+  const row=rows[id], d=draft();
+  if(d.sent || !current().includes(row) || row[field]===value) return;
+  const affected=field==='cab'?2:3;
+  if(d.confirmed && !confirm('清单已确认。修改将使本稿的确认失效，其他草稿不变。继续吗？')) return render();
+  row[field]=value;
+  d.version++; d.stale=Math.max(d.stale,d.completed); d.completed=Math.min(d.completed,affected);
+  d.confirmed=false;
+  render('已修改演示数据。只有受影响的步骤需要重新确认。');
+}
+function render(msg=''){
+  const d=draft(), items=current(), count=items.length;
+  const units=new Set(items.map(cabinet).filter(Boolean)).size;
+  const assigned=items.filter(r=>r.cab).length;
+  const total=items.reduce((sum,r)=>sum+r.qty,0);
+  const supplied=items.filter(r=>r.kind==='customer').reduce((sum,r)=>sum+r.qty,0);
+  const unlocked=scanned?d.completed:step;
+  $('steps').innerHTML=labels.map((name,i)=>{
+    let status='未开始';
+    if(i<unlocked) status='已完成';
+    else if(i===unlocked) status=i===1?(loadError?'失败 · 可重试':'进行中'):
+      (issueCount(i)?`待处理 ${issueCount(i)} 项`:'待确认');
+    else if(i<d.stale) status='已作废';
+    if(d.sent&&i===5) status='已转入';
+    return button(`${i+1}　${name}<small>${status}</small>`,'go:'+i,i>unlocked||(!scanned&&step===1),
+      (step===i?'here ':'')+(i<unlocked?'done':''));
+  }).join('');
+  $('tree').innerHTML=`<div class="eyebrow">本批资料</div>
+    ${projects.slice(0,mixed?2:1).map((p,i)=>`<div class="path"><b>${p} / 电气系统</b>
+      <small>清单${i+1}.xlsx · 明细${i?'':' / 空白页'}</small></div>`).join('')}
+    ${scanned?`<br><div class="eyebrow">报价草稿 · ${drafts.length} 张</div>
+    ${drafts.map((a,i)=>button(`${esc(a.title)}<small>${a.sent?'已转入':a.confirmed?'清单已确认':'待'+labels[a.completed]} · V${a.version}</small>`,'draft:'+i,false,i===active?'selected':'')).join('')}
+    <small>点击另一张草稿可独立核对。已转入的草稿只读。</small>`:'<p class="sub">自动识别后可查看分组及来源。</p>'}`;
+  let html='', buttons='', hint='';
+  const next=(label,off=false)=>button(label,'next',off,'primary');
+  if(step===0){
+    html=`<h2>选择报价资料</h2><p>实际应用可选择多个 Excel 或整个项目目录。此处使用内置样例。</p>
+      ${stats([['文件',mixed?2:1],['工作表',mixed?3:2],['项目候选',mixed?2:1]])}
+      <div class="card"><h3>${mixed?'两套系统 · 两个文件':'单系统 · 一个文件'}</h3>
+      ${mixed?'同名 P01 分属不同项目。方坯清单还包含 P02、一个未标柜号的元件及客供提示。':'一个有效明细页、一个空白页。演示正常确认路径。'}</div>`;
+    hint='此原型不读取电脑上的文件。';
+    buttons=scanned?button('返回当前草稿','draft:'+active):button('模拟解析失败','fail')+button('使用样例开始识别','scan',false,'primary');
+  }else if(step===1){
+    html=loadError?`<h2>有文件读取失败</h2><div class="warn">清单1.xlsx · 模拟读取中断，页数未知。已完成的其他文件保留，不能确认清单。</div>`:
+      scanned?`<h2>清点完成</h2>${stats([['已读取',mixed?2:1],['有效页',mixed?2:1],['空白页',1],['候选行',rows.length]])}<p>空白页不计入柜数；逐行归属见下一步。</p>`:
+      `<h2>正在清点工作表…</h2><progress aria-label="模拟清点进度"></progress><p>逐页识别列和有效数据行。</p>`;
+    buttons=loadError?button('重试失败文件','scan',false,'primary'):scanned?button('核对控制柜','go:2',false,'primary'):'';
+  }else if(step===2){
+    html=`<h2>项目与单元归属</h2>`;
+    if(mixed) html+=`<div class="note">两个项目都有 P01，配置相同不代表重复。建议分为两张草稿。合报时以项目名称区分柜号。<div class="line">
+      ${button('分为两单'+(mode==='split'?' · 当前':''),'split',anySent(),mode==='split'?'selected':'')}
+      ${button('合为一单'+(mode==='joint'?' · 当前':''),'joint',anySent(),mode==='joint'?'selected':'')}</div></div>`;
+    html+=stats([['本稿单元',units],['已分配行',assigned+'/'+count],['待分配',count-assigned]]);
+    html+=`<p>已按柜号和区段分配。边界不清的行请指定所属单元。</p>`;
+    for(const r of items){
+      html+=`<div class="row"><div><b>${r.name}</b><small>${projects[r.project]} · 明细 第 ${r.line} 行</small></div>
+        <div>${r.originalCab?'原柜号 '+r.originalCab:'<span class="warn">原柜号为空</span>'}</div>
+        <label>分配到<select data-field="cab" data-row="${r.id}"${disabled(d.sent)}>${options([['','请选择单元'],['P01','P01'],['P02','P02']],r.cab)}</select></label></div>`;
+    }
+    hint=assigned!==count?'请先给所有元件指定单元。':'确认后核对本稿元件，其他草稿可稍后处理。';
+    buttons=next('确认结构',assigned!==count);
+  }else if(step===3){
+    const pending=issueCount(3);
+    html=`<h2>核对元件 · ${esc(d.title)}</h2><div class="line">${button('全部 '+count,'all',false,!filter?'selected':'')}
+      ${button('待处理 '+pending,'pending',false,filter?'selected':'')}</div>
+      <p class="sub">本例单位均为只。供货提示须由报价员判断，原始型号不会被覆盖。</p>`;
+    for(const r of items.filter(r=>!filter||problem(r))){
+      html+=`<div class="row"><div><b>${r.name}</b> · ${cabinet(r)}<small>清单${r.project+1}.xlsx / 明细 第 ${r.line} 行</small><small>${r.spec} · 原数量 ${r.originalQty}</small></div>
+        <label>本次用量（只）<input data-row="${r.id}" data-field="qty" type="number" min="1" step="1" value="${r.qty}"${disabled(d.sent)}></label>
+        <label>采购属性<select data-row="${r.id}" data-field="kind"${disabled(d.sent)}>${options([['','请确认提供件'],['buy','本厂采购'],['customer','客户提供']],r.kind)}</select></label></div>`;
+    }
+    if(!pending&&filter) html+='<p class="ok">所有问题已处理。</p>';
+    hint=pending?'有元件的采购属性未确认或数量不是正整数。':'元件核对通过，下一步确认数量。';
+    buttons=next('查看核对结果',pending>0);
+  }else if(step===4){
+    html=`<h2>${esc(d.title)} · ${d.confirmed?'已确认清单':'核对导入范围'}</h2>
+      ${stats([['实体单元',units],['元件行',count],['本厂采购（只）',total-supplied],['客户提供（只）',supplied]])}
+      <p class="ok">已分配 ${assigned} / ${count} 行 · 共 ${total} 只 · 本批另有 1 个空白页</p>
+      ${[...new Set(items.map(cabinet))].map(c=>{
+        const subset=items.filter(r=>cabinet(r)===c);
+        return `<details open><summary>${c} · ${subset.length} 行</summary>${subset.map(r=>`<small>明细 ${r.line} 行　${r.name}　${r.originalQty===r.qty?'':r.originalQty+' → '}${r.qty} 只　${r.kind==='customer'?'客供':'采购'}</small>`).join('')}</details>`;
+      }).join('')}
+      <div class="note">客户和方案号可稍后补。确认本稿不会一并转入其他项目。</div>`;
+    hint='如需修正，可返回上一步；已确认清单经修改后须再次确认。';
+    buttons=next(d.confirmed?'查看转入预览':'确认清单');
+  }else if(d.sent){
+    html=`<h2 class="ok">模拟转入成功</h2><p>方案 ${esc(d.number)} · ${esc(d.title)} · ${units} 个单元，${count} 行明细。</p>
+      <div class="note">真实系统将在这里打开「填写报价」。本次只导入清单，仍需完成填价和附加费用核对。</div>`;
+    hint='本稿只读。可从左侧切换到其他草稿。';
+    buttons=button('查看已确认清单','go:4');
+  }else{
+    html=`<h2>转入预览 · ${esc(d.title)}</h2><p>${units} 个单元 · ${count} 行 · 采购 ${total-supplied} 只 · 客供 ${supplied} 只</p>
+    <div class="line"><label>关联客户（模拟）<select id="customer">${options([['','请选择客户'],['demo','示例工业有限公司']],d.customer)}</select></label>
+      <label>正式方案号（模拟）<input id="number" maxlength="20" placeholder="如 BJ-001" value="${esc(d.number)}"></label></div>
+    <div class="warn">本次仅导入清单。价格和附加费用尚未确认，不能对外报价。转入后本稿不可回退。</div>`;
+    buttons='<button class="primary" id="send" data-action="send" disabled>模拟转入正式报价单</button>';
+  }
+  $('panel').innerHTML=`<div class="eyebrow">步骤 ${step+1} / 6　${scanned?esc(d.title)+' · V'+d.version:'样例演示'}</div>${html}
+    <footer><small id="hint">${hint}</small><div class="line">${step>=2&&!d.sent?button('上一步','go:'+(step-1)):''}${buttons}</div></footer>`;
+  $('message').textContent=msg;
+  if($('send')) checkTransfer();
+}
+function checkTransfer(){
+  const d=draft();
+  d.customer=$('customer').value; d.number=$('number').value.trim();
+  const duplicate=drafts.some(a=>a.sent && a.number.toUpperCase()===d.number.toUpperCase());
+  $('send').disabled=!d.customer||!d.number||duplicate||!d.confirmed;
+  $('hint').textContent=duplicate?'本批正式方案号已使用。':$('send').disabled?'请选择客户并填写正式方案号。':'仅模拟提交，不创建正式数据。';
+}
+$('scenario').onchange=reset;
+$('reset').onclick=reset;
+$('panel').addEventListener('input',e=>{
+  if(['customer','number'].includes(e.target.id)) checkTransfer();
+});
+$('panel').addEventListener('change',e=>{
+  const el=e.target, field=el.dataset.field;
+  if(field) updateRow(Number(el.dataset.row),field,field==='qty'?Number(el.value):el.value);
+});
+document.addEventListener('click',e=>{
+  const el=e.target.closest('[data-action]');
+  if(!el||el.disabled) return;
+  const [action,arg]=el.dataset.action.split(':');
+  const d=draft();
+  switch(action){
+    case 'scan': case 'fail': startScan(action==='fail');break;
+    case 'split': case 'joint': changeGrouping(action);break;
+    case 'draft': active=Number(arg); goto(Math.min(5,draft().completed));break;
+    case 'go': goto(Number(arg));break;
+    case 'pending': case 'all': filter=action==='pending';render();break;
+    case 'next':
+      if(issueCount(step)) return;
+      if(step===4) d.confirmed=true;
+      d.completed=Math.max(d.completed,step+1);
+      goto(step+1);break;
+    case 'send':
+      checkTransfer();
+      if(!$('send').disabled){d.sent=true;d.completed=6;render('模拟操作完成，未写入业务系统。');}
+      break;
+  }
+});
+reset();
+</script>
+</body>
+</html>
